@@ -1,0 +1,165 @@
+import type { FormEvent, ReactNode } from "react";
+import type { FieldDefinition, ContentSection, ContentSectionKey } from "./collections.ts";
+import type { ContentRow, Member, Person } from "./types.ts";
+import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { api, errorMessage } from "./api.ts";
+import { englishKeys } from "./collections.ts";
+import { draftBlocks, ImagePicker, ProjectContent, projectContentPayload } from "./project-content.tsx";
+
+type FieldValue = string | number | boolean;
+
+function Field({ field, value, onChange }: {
+  field: FieldDefinition;
+  value: FieldValue | undefined;
+  onChange: (key: string, value: string | boolean) => void;
+}) {
+  const { label, type, key, required } = field;
+  if (type === "select") return <label className="editor-field">{label}
+    <select value={String(value ?? field.defaultValue ?? "")} onChange={(event) => onChange(key, event.target.value)}>
+      {field.options?.map(([option, caption]) => <option key={option} value={option}>{caption}</option>)}
+    </select>
+  </label>;
+  if (type === "checkbox") return <label className="check-row">
+    <input type="checkbox" checked={Boolean(value)} onChange={(event) => onChange(key, event.target.checked)} />{label}
+  </label>;
+  return <label className="editor-field">{label}
+    {type === "textarea"
+      ? <textarea rows={3} required={required} placeholder={field.placeholder} value={String(value ?? "")} onChange={(event) => onChange(key, event.target.value)} />
+      : <input type={type === "slug" ? "text" : type} pattern={type === "slug" ? "[a-z0-9]+(-[a-z0-9]+)*" : undefined}
+        required={required} placeholder={field.placeholder} value={String(value ?? "")} onChange={(event) => onChange(key, event.target.value)} />}
+  </label>;
+}
+
+function Members({ kind, people, value, onChange }: {
+  kind: string;
+  people: Person[];
+  value: Member[];
+  onChange: (value: Member[]) => void;
+}) {
+  const selected = new Map(value.map((item) => [item.person_id, item]));
+  const [query, setQuery] = useState("");
+  const filtered = query.trim() ? people.filter((person) => person.display_name.toLowerCase().includes(query.trim().toLowerCase())) : people;
+  return <fieldset className="membership">
+    <legend>{kind}</legend>
+    {people.length ? <>
+      <input type="search" aria-label={`ค้นหา${kind}`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ค้นหาตามชื่อ" />
+      <div className="member-options">
+        {filtered.map((person) => <div className="member-option" key={person.id}>
+          <label className="check-row"><input type="checkbox" checked={selected.has(person.id)}
+            onChange={(event) => onChange(event.target.checked
+              ? [...value, { person_id: person.id, role: "" }]
+              : value.filter((item) => item.person_id !== person.id))} />
+            <span>{person.display_name}<small>{person.is_staff ? "บุคลากร" : "นักศึกษาฝึกงาน"}</small></span>
+          </label>
+          {selected.has(person.id) && <div className="member-roles">
+            {(["role", "role_en"] as const).map((name) => {
+              const label = name === "role" ? "บทบาท" : "บทบาท (EN)";
+              return <input key={name} aria-label={`${label}ของ ${person.display_name}`} placeholder={label}
+                value={selected.get(person.id)?.[name] || ""} onChange={(event) => onChange(value.map((item) => item.person_id === person.id
+                  ? { ...item, [name]: event.target.value } : item))} />;
+            })}
+          </div>}
+        </div>)}
+        {!filtered.length && <p className="muted">ไม่พบตามชื่อที่ค้นหา</p>}
+      </div>
+    </> : <p className="muted">เพิ่มข้อมูลบุคคลจากเมนูทีมงานก่อน</p>}
+  </fieldset>;
+}
+
+export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog className="drawer" ref={ref} aria-labelledby="drawer-title"
+    onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <header><h2 id="drawer-title">{title}</h2><button className="icon-button" type="button" aria-label="ปิด" onClick={onClose}><X size={22} aria-hidden /></button></header>
+    {children}
+  </dialog>;
+}
+
+type EditorProps = {
+  section: ContentSectionKey;
+  config: ContentSection;
+  item: ContentRow | null;
+  people?: Person[];
+  onSaved: () => void;
+  onClose: () => void;
+};
+
+export function Editor({ section, config, item, people = [], onSaved, onClose }: EditorProps) {
+  const [values, setValues] = useState<Record<string, FieldValue>>(() => {
+    const initial: Record<string, FieldValue> = {};
+    for (const { key } of config.fields) {
+      const value = item?.[key];
+      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") initial[key] = value;
+    }
+    return initial;
+  });
+  const [members, setMembers] = useState<Member[]>(config.members ? item?.[config.members] ?? [] : []);
+  const [english, setEnglish] = useState(item?.english || {});
+  const [blocks, setBlocks] = useState(() => draftBlocks(item?.content_blocks ?? []));
+  const [coverFile, setCoverFile] = useState<File>();
+  const englishFields = config.fields.filter(({ key }) => englishKeys[section]?.includes(key));
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const isPublished = Boolean(item?.published_at && Date.parse(item.published_at) <= Date.now());
+  const setValue = (key: string, value: FieldValue) => setValues((previous) => ({ ...previous, [key]: value }));
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    setPending(true);
+    setError("");
+    const payload: Record<string, unknown> = Object.fromEntries(config.fields.map(({ key, type, defaultValue }) => {
+      const value = values[key] ?? defaultValue;
+      if (type === "number") return [key, Number(value || 0)];
+      if (type === "checkbox") return [key, Boolean(value)];
+      if (type === "url" || (type === "date" && key === "ends_on")) return [key, String(value ?? "").trim() || null];
+      return [key, String(value ?? "").trim() || ""];
+    }));
+    if (section !== "company") {
+      const submitter = (event.nativeEvent as SubmitEvent).submitter;
+      payload.published = submitter instanceof HTMLButtonElement && submitter.value === "published";
+    }
+    if (config.members) payload[config.members] = members;
+    payload.english = Object.fromEntries(englishFields.map(({ key }) => [key, english[key]?.trim() || ""]));
+
+    try {
+      if (section === "projects") Object.assign(payload, await projectContentPayload(blocks, String(values.cover_url ?? ""), coverFile));
+      await api(item && section !== "company" ? `${section}/${item.id}` : section, { method: item ? "PUT" : "POST", data: payload });
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const form = <form className="editor" onSubmit={save}>
+    <div className="editor-fields"><fieldset className="editor-body" disabled={pending}>
+      {config.fields.map((field) => section === "projects" && field.key === "cover_url"
+        ? <ImagePicker key={field.key} label="ภาพหน้าปกโปรเจกต์" url={String(values.cover_url ?? "")} file={coverFile}
+          onChange={(url, file) => { setValue("cover_url", url); setCoverFile(file); }} />
+        : <Field key={field.key} field={field} value={values[field.key]} onChange={setValue} />)}
+      {section === "projects" && <ProjectContent blocks={blocks} onChange={setBlocks} />}
+      {englishFields.length > 0 && <fieldset className="english-fields">
+        <legend>ข้อมูลภาษาอังกฤษ</legend>
+        {englishFields.map((field) => <Field key={field.key} field={{ ...field, label: `${field.label} (EN)`, required: false, placeholder: undefined }}
+          value={english[field.key]} onChange={(key, value) => setEnglish((previous) => ({ ...previous, [key]: String(value) }))} />)}
+      </fieldset>}
+      {config.members && <Members people={people} kind={config.memberLabel ?? ""} value={members}
+        onChange={setMembers} />}
+      {error && <p className="error" role="alert">{error}</p>}
+    </fieldset></div>
+    <div className="editor-actions">
+      {section !== "company" && !isPublished && <button className="secondary" value="draft" disabled={pending}>บันทึกฉบับร่าง</button>}
+      <button className="primary" value="published" disabled={pending}>{pending ? "กำลังบันทึก…" : section === "company" ? "ยืนยันบันทึกข้อมูล" : isPublished ? "บันทึกและเผยแพร่" : "เผยแพร่"}</button>
+      {section !== "company" && isPublished && <button className="secondary" value="draft" disabled={pending}>เลิกเผยแพร่</button>}
+    </div>
+  </form>;
+  return <Drawer title={item ? `แก้ไข${config.singular}` : `เพิ่ม${config.singular}`} onClose={() => { if (!pending) onClose(); }}>{form}</Drawer>;
+}
