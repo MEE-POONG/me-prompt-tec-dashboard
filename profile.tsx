@@ -25,6 +25,7 @@ export function PermissionTable({ grants, root = false, toggle }: {
       return <tr key={p}>
         <th scope="row"><span className="permission-label"><Icon size={19} aria-hidden />{label}</span></th>
         {actions.map(a => {
+          if (p === "website-content" && a === "create") return <td key={a}><span className="sr-only">มีรายการเริ่มต้นแล้ว</span><Minus className="dash" size={17} aria-hidden /></td>;
           const checked = root || !!grants[p]?.includes(a);
           return <td key={a}>{toggle ?
             <label className="grant-check"><input type="checkbox" aria-label={actionLabels[a] + " " + label}

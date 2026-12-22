@@ -1,4 +1,4 @@
-import { BriefcaseBusiness, Building2, FolderKanban, GraduationCap, Handshake, Mail, Network, UsersRound } from "lucide-react";
+import { BriefcaseBusiness, Building2, FolderKanban, GraduationCap, Handshake, LayoutTemplate, Mail, Network, UsersRound } from "lucide-react";
 
 export interface FieldDefinition {
   key: string;
@@ -33,6 +33,7 @@ const website = field("website_url", "เว็บไซต์", "url");
 export type ContentSectionKey = keyof typeof englishKeys;
 type Sections = Record<ContentSectionKey, ContentSection> & {
   "internship-applications": Pick<ContentSection, "label" | "icon">;
+  "website-content": Pick<ContentSection, "label" | "icon">;
 };
 
 export const sections: Sections = {
@@ -45,6 +46,7 @@ export const sections: Sections = {
     field("contact_address", "ที่อยู่บริษัท (สาธารณะ)", "textarea"),
     field("contact_url", "ลิงก์ติดต่อเพิ่มเติม (สาธารณะ)", "url"),
   ] },
+  "website-content": { label: "จัดการข้อมูลหน้าเว็บ", icon: LayoutTemplate },
   projects: { label: "ผลงาน", singular: "โปรเจกต์", icon: FolderKanban, name: "title", members: "contributors",
     memberLabel: "ผู้ร่วมพัฒนา", fields: [
       field("title", "ชื่อที่แสดงบนเว็บไซต์", "text", true), { ...slug, placeholder: "เช่น me-doc" },

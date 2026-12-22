@@ -14,6 +14,7 @@ import { Avatar, SearchBox, Skeleton, Retry } from "./ui.tsx";
 import { Profile } from "./profile.tsx";
 import { pages, permission, type Session } from "./permissions.ts";
 import { CompanyPanel } from "./company.tsx";
+import { WebsiteContentPanel } from "./website-content.tsx";
 
 function Brand() {
   return (
@@ -368,6 +369,7 @@ export function Admin() {
           current === "roles" ? <Roles onSessionExpired={expired} /> :
           current === "internship-applications" ? <Inbox session={session} onSessionExpired={expired} /> :
           current === "company" ? <CompanyPanel session={session} onSessionExpired={expired} /> :
+          current === "website-content" ? <WebsiteContentPanel session={session} onSessionExpired={expired} /> :
           <ContentPanel key={current} section={current} session={session} onSessionExpired={expired} />}
       </main>
     </div>
