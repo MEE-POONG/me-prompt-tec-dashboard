@@ -193,7 +193,7 @@ export function Members({ session, onSessionExpired }: Props & { session: Sessio
   const [del, setDel] = useState<DirectoryMember | null>(null);
   const [suspend, setSuspend] = useState<DirectoryMember | null>(null);
   const [passwordReset, setPasswordReset] = useState<DirectoryMember | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; warning?: boolean } | null>(null);
   const [query, setQuery] = useState("");
   const [department, setDepartment] = useState("");
   const [status, setStatus] = useState("");
@@ -209,9 +209,9 @@ export function Members({ session, onSessionExpired }: Props & { session: Sessio
         <option value="">ทุกสถานะ</option>
         {Object.entries(statuses).map(([s, label]) => <option key={s} value={s}>{label}</option>)}
       </select>
-      {root && <button className="primary" onClick={() => { setNotice(""); setAdd(true); }}><UserPlus size={18} />เพิ่มแอดมิน</button>}
+      {root && <button className="primary" onClick={() => { setNotice(null); setAdd(true); }}><UserPlus size={18} />เพิ่มแอดมิน</button>}
     </div>
-    {notice && <p className="status-line" role="status">{notice}</p>}
+    {notice && <p className={notice.warning ? "error" : "status-line"} role={notice.warning ? "alert" : "status"}>{notice.text}</p>}
     {error && <Retry message={error} reload={reload} />}
     {loading && !data && <Skeleton />}
     {rows && (rows.length ? <div className="table-shell">
@@ -232,10 +232,10 @@ export function Members({ session, onSessionExpired }: Props & { session: Sessio
               {m.canManage && <button className="secondary" onClick={() => setEdit(m)}>
                 {m.status === "pending" ? "พิจารณา" : m.status === "suspended" ? "แก้ไข / ปลดล็อก" : "แก้ไข"}
               </button>}
-              {root && !m.root && m.status === "approved" && <button className="secondary" onClick={() => { setNotice(""); setSuspend(m); }}>
+              {root && !m.root && m.status === "approved" && <button className="secondary" onClick={() => { setNotice(null); setSuspend(m); }}>
                 ระงับ
               </button>}
-              {root && !m.root && <button className="secondary" onClick={() => { setNotice(""); setPasswordReset(m); }}>
+              {root && !m.root && <button className="secondary" onClick={() => { setNotice(null); setPasswordReset(m); }}>
                 รีรหัส
               </button>}
               {root && !m.root && <button className="icon-button remove" aria-label={"ลบ " + m.email}
@@ -245,12 +245,21 @@ export function Members({ session, onSessionExpired }: Props & { session: Sessio
         ))}</tbody>
       </table>
     </div> : <p className="empty">ไม่พบสมาชิกที่ตรงกับตัวกรอง</p>)}
-    {add && root && <FormDialog title="เพิ่มสมาชิก" onClose={() => setAdd(false)}
-      onSave={f => mutate("members", "POST", { email: f.get("email") }, () => {
-        setDepartment(""); setQuery(""); setStatus("pending"); reload();
-      })}>
-      <label className="editor-field">อีเมลสมาชิก<input type="email" required name="email" /></label>
-      <p>สมาชิกใหม่จะอยู่ในรายการรออนุมัติ</p>
+    {add && root && <FormDialog title="เพิ่มแอดมิน" label="เพิ่มและส่งอีเมล"
+      pendingLabel="กำลังเพิ่มบัญชีและส่งอีเมล…" onClose={() => setAdd(false)}
+      onSave={async (form) => {
+        const email = String(form.get("email")).trim().toLowerCase();
+        const result = await api<{ emailAccepted: boolean }>("members", { method: "POST", data: { email } });
+        setNotice(result?.emailAccepted
+          ? { text: `เพิ่มบัญชีแล้ว เซิร์ฟเวอร์อีเมลรับข้อความสำหรับ ${email} แล้ว` }
+          : { text: `เพิ่มบัญชี ${email} แล้ว แต่ยืนยันการส่งอีเมลไม่ได้ กด “รีรหัส” ที่รายชื่อเพื่อส่งรหัสใหม่`, warning: true });
+        setDepartment("");
+        setQuery("");
+        setStatus("pending");
+        reload();
+      }}>
+      <label className="editor-field">อีเมลสมาชิก<input type="email" required name="email" maxLength={254} /></label>
+      <p>ระบบจะส่งรหัสผ่านสำหรับเข้าระบบครั้งแรกไปที่อีเมลนี้ บัญชีจะอยู่ในรายการรออนุมัติ</p>
     </FormDialog>}
     {edit && data && <FormDialog title="แก้ไขสมาชิกในแผนก" onClose={() => setEdit(null)}
       onSave={f => mutate("members/" + edit.id, "PUT", {
@@ -275,7 +284,7 @@ export function Members({ session, onSessionExpired }: Props & { session: Sessio
           status: "suspended",
           sortOrder: suspend.sortOrder,
         }, reload);
-        setNotice(`ระงับบัญชี ${suspend.email} แล้ว`);
+        setNotice({ text: `ระงับบัญชี ${suspend.email} แล้ว` });
       }}>
       <p>บัญชีนี้จะเข้าสู่ระบบและเรียกข้อมูลหลังบ้านไม่ได้จนกว่าจะปลดล็อกจากปุ่มแก้ไข</p>
       <p className="muted">{suspend.email}</p>
@@ -284,7 +293,7 @@ export function Members({ session, onSessionExpired }: Props & { session: Sessio
       onClose={() => setPasswordReset(null)}
       onSave={async () => {
         await api("members/" + passwordReset.id + "/reset-password", { method: "POST" });
-        setNotice(`ส่งรหัสผ่านสุ่มไปที่ ${passwordReset.email} แล้ว และถอนการเข้าสู่ระบบเดิมทั้งหมด`);
+        setNotice({ text: `เซิร์ฟเวอร์อีเมลรับข้อความสำหรับ ${passwordReset.email} แล้ว ระบบถอนการเข้าสู่ระบบเดิมทั้งหมดแล้ว` });
         reload();
       }}>
       <p>ระบบจะสร้างรหัสผ่านสุ่มใหม่ บันทึกแบบเข้ารหัส และส่งให้พนักงานทางอีเมลที่ลงทะเบียนไว้</p>

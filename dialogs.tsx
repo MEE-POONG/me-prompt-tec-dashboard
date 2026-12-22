@@ -6,6 +6,7 @@ export function FormDialog({
   title,
   children,
   label = "ยืนยันบันทึก",
+  pendingLabel = "กำลังบันทึก…",
   onClose,
   onSave,
   danger = false,
@@ -13,6 +14,7 @@ export function FormDialog({
   title: string;
   children: ReactNode;
   label?: string;
+  pendingLabel?: string;
   onClose: () => void;
   onSave: (form: FormData) => Promise<void>;
   danger?: boolean;
@@ -61,7 +63,7 @@ export function FormDialog({
             ยกเลิก
           </button>
           <button className={danger ? "danger" : "primary"} disabled={pending}>
-            {pending ? "กำลังบันทึก…" : label}
+            {pending ? pendingLabel : label}
           </button>
         </div>
       </form>
