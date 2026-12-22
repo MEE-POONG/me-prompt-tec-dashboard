@@ -100,7 +100,7 @@ export function ProjectContent({ blocks, onChange }: { blocks: DraftBlock[]; onC
   </fieldset>;
 }
 
-function encode(file: File) {
+export function encodeImage(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
@@ -120,6 +120,6 @@ export async function projectContentPayload(blocks: DraftBlock[], coverUrl: stri
   if ([...files.values()].reduce((sum, file) => sum + file.size, 0) > 12 * 1024 * 1024) {
     throw new Error("ไฟล์รูปที่เพิ่มรวมกันเกิน 12 MB กรุณาแบ่งบันทึกหรือใช้ไฟล์ที่เล็กลง");
   }
-  const image_uploads = await Promise.all([...files].map(async ([url, file]) => ({ id: url.slice(prefix.length), data: await encode(file) })));
+  const image_uploads = await Promise.all([...files].map(async ([url, file]) => ({ id: url.slice(prefix.length), data: await encodeImage(file) })));
   return { content_blocks, image_uploads };
 }

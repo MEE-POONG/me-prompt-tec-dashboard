@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { api, ApiError, errorMessage } from "./api.ts";
 import { englishKeys } from "./collections.ts";
-import { draftBlocks, ImagePicker, ProjectContent, projectContentPayload } from "./project-content.tsx";
+import { draftBlocks, encodeImage, ImagePicker, ProjectContent, projectContentPayload } from "./project-content.tsx";
+import { CompanyLogo } from "./company-logo.tsx";
 
 type FieldValue = string | number | boolean;
 
@@ -110,6 +111,7 @@ export function Editor({ section, config, item, people = [], onSaved, onClose, o
   const [english, setEnglish] = useState(item?.english || {});
   const [blocks, setBlocks] = useState(() => draftBlocks(item?.content_blocks ?? []));
   const [coverFile, setCoverFile] = useState<File>();
+  const [logoFile, setLogoFile] = useState<File>();
   const englishFields = config.fields.filter(({ key }) => englishKeys[section]?.includes(key));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -135,11 +137,16 @@ export function Editor({ section, config, item, people = [], onSaved, onClose, o
     payload.english = Object.fromEntries(englishFields.map(({ key }) => [key, english[key]?.trim() || ""]));
 
     try {
+      if (company && logoFile) payload.logo_upload = await encodeImage(logoFile);
       if (section === "projects") Object.assign(payload, await projectContentPayload(blocks, String(values.cover_url ?? ""), coverFile));
       const saved = await api<ContentRow>(item && !company ? `${section}/${item.id}` : section, {
         method: item ? "PUT" : "POST", data: payload,
       });
       if (!saved) throw new Error("ไม่ได้รับข้อมูลที่บันทึกจากเซิร์ฟเวอร์ กรุณาโหลดหน้าใหม่");
+      if (company && logoFile) {
+        setValue("logo_url", String(saved.logo_url ?? ""));
+        setLogoFile(undefined);
+      }
       onSaved(saved);
     } catch (err) {
       if (onSessionExpired && err instanceof ApiError && err.status === 401) onSessionExpired();
@@ -153,10 +160,15 @@ export function Editor({ section, config, item, people = [], onSaved, onClose, o
 
   const form = <form className="editor" onSubmit={save}>
     <div className="editor-fields"><fieldset className="editor-body" disabled={pending}>
-      {config.fields.map((field) => section === "projects" && field.key === "cover_url"
-        ? <ImagePicker key={field.key} label="ภาพหน้าปกโปรเจกต์" url={String(values.cover_url ?? "")} file={coverFile}
-          onChange={(url, file) => { setValue("cover_url", url); setCoverFile(file); }} />
-        : <Field key={field.key} field={field} value={values[field.key]} onChange={setValue} readOnly={readOnly} />)}
+      {config.fields.map((field) => {
+        if (company && field.key === "logo_url") return <CompanyLogo key={field.key}
+          url={String(values.logo_url ?? "")} file={logoFile} pending={pending} readOnly={readOnly}
+          onFile={setLogoFile} onUrl={url => setValue("logo_url", url)} />;
+        if (section === "projects" && field.key === "cover_url") return <ImagePicker key={field.key}
+          label="ภาพหน้าปกโปรเจกต์" url={String(values.cover_url ?? "")} file={coverFile}
+          onChange={(url, file) => { setValue("cover_url", url); setCoverFile(file); }} />;
+        return <Field key={field.key} field={field} value={values[field.key]} onChange={setValue} readOnly={readOnly} />;
+      })}
       {section === "projects" && <ProjectContent blocks={blocks} onChange={setBlocks} />}
       {englishFields.length > 0 && <fieldset className="english-fields">
         <legend>ข้อมูลภาษาอังกฤษ</legend>
@@ -170,6 +182,7 @@ export function Editor({ section, config, item, people = [], onSaved, onClose, o
     {(!readOnly || onDelete || notice) && <div className="editor-actions">
       {company && error && <p className="error editor-message" role="alert">{error}</p>}
       {notice && !pending && !error && <p className="status-line editor-message" role="status">{notice}</p>}
+      {company && pending && logoFile && <p className="status-line editor-message" role="status">กำลังอัปโหลดโลโก้และบันทึกข้อมูลบริษัท…</p>}
       {section === "projects" && pending && (coverFile || blocks.some(block => block.file)) &&
         <p className="status-line editor-message" role="status">กำลังอัปโหลดรูปและบันทึกผลงาน…</p>}
       {onDelete && <button className="secondary remove" type="button" disabled={pending} onClick={onDelete}>ลบข้อมูลบริษัท</button>}

@@ -37,8 +37,9 @@ type Sections = Record<ContentSectionKey, ContentSection> & {
 
 export const sections: Sections = {
   company: { label: "ข้อมูลบริษัท", singular: "ข้อมูลบริษัท", icon: Building2, fields: [
+    logo,
     name, field("headline", "หัวข้อหลัก"), field("headline_accent", "คำเน้นไล่สีในหัวข้อ"),
-    { ...summary, required: true }, description, logo, logoAlt,
+    { ...summary, required: true }, description, logoAlt,
     field("contact_email", "อีเมลติดต่อ (สาธารณะ)", "email"),
     field("contact_phone", "เบอร์โทรติดต่อ (สาธารณะ)", "tel"),
     field("contact_address", "ที่อยู่บริษัท (สาธารณะ)", "textarea"),

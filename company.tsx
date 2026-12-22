@@ -10,7 +10,14 @@ import { Retry } from "./ui.tsx";
 const config = sections.company;
 
 function CompanySkeleton() {
-  const field = ({ key, type }: FieldDefinition) => <div className="editor-field" key={key}>
+  const field = ({ key, type }: FieldDefinition) => key === "logo_url" ? <div key={key} className="company-logo">
+    <i className="company-label-placeholder" />
+    <div className="company-logo-row">
+      <i className="company-logo-preview" />
+      <i className="company-logo-placeholder" />
+    </div>
+    <i className="company-label-placeholder" />
+  </div> : <div className="editor-field" key={key}>
     <i className="company-label-placeholder" />
     <i className={type === "textarea" ? "company-textarea-placeholder" : "company-input-placeholder"} />
   </div>;

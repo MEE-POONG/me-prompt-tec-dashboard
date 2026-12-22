@@ -234,6 +234,39 @@ tbody tr:last-child > * { border-bottom: 0; }
 .company-editor .editor-actions { position: sticky; bottom: 0; border-radius: 0 0 var(--radius) var(--radius); }
 .company-editor .editor-actions .remove { margin-inline-end: auto; }
 .company-editor .editor-message { flex: 0 0 100%; margin-bottom: 0; }
+.company-logo {
+  display: grid; grid-column: 1 / -1; gap: .7rem; min-width: 0;
+  border: 1px solid var(--edge); border-radius: .8rem; padding: clamp(.75rem, 2vw, 1.1rem);
+  background: linear-gradient(145deg, #fff 38%, #f4f8ff);
+}
+.company-logo h3 { margin: 0; font-size: 1rem; }
+.company-logo-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: stretch; gap: .75rem; }
+.company-logo-preview {
+  display: grid; place-items: center; height: 6rem; padding: .65rem; border: 1px solid var(--edge);
+  border-radius: .65rem; overflow: hidden; color: var(--body); text-align: center;
+  background: repeating-conic-gradient(#eaf0f8 0% 25%, #f9fbff 0% 50%) 50% / 1rem 1rem;
+}
+.company-logo-preview img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.company-logo-drop {
+  display: flex; align-items: center; gap: .7rem; min-height: 6rem; padding: .7rem .85rem;
+  border: 1px dashed #94afe4; border-radius: .65rem; color: #1745ac; background: #f4f8ff; text-align: start;
+}
+.company-logo-drop:not(:disabled):is(:hover, [data-dragging="true"]) { border-color: var(--brand); background: #eaf1ff; }
+.company-logo-icon { display: grid; flex: none; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: .65rem; background: #e1ebff; }
+.company-logo-instructions { display: grid; gap: .18rem; min-width: 0; }
+.company-logo small { display: block; color: var(--body); font-size: .83rem; }
+.company-logo-options { display: flex; align-items: start; flex-wrap: wrap; gap: .45rem .75rem; }
+.company-logo-options > :is(details, p) { flex: 1 1 12rem; min-width: 0; }
+.company-logo-options summary { width: fit-content; min-height: 2.4rem; display: list-item; align-content: center; cursor: pointer; color: #1745ac; }
+.company-logo-options .secondary { min-height: 2.4rem; padding: .3rem .65rem; font-size: .875rem; }
+.company-logo-options .editor-field { margin-top: .35rem; }
+@media (max-width: 430px) {
+  .company-logo-row { grid-template-columns: 4.2rem minmax(0, 1fr); gap: .5rem; }
+  .company-logo-preview { height: 100%; min-height: 6rem; padding: .35rem; }
+  .company-logo-drop { gap: .45rem; padding: .55rem; }
+  .company-logo-icon { width: 1.75rem; height: 1.75rem; }
+  .company-logo-icon svg { width: 1rem; height: 1rem; }
+}
 .member-roles { display: grid; gap: .32rem; }
 .member-options { margin-top: .5rem; }
 .member-option { display: grid; grid-template-columns: minmax(0,1fr) minmax(5rem, .85fr); gap: .45rem; min-height: 2.78rem; align-items: center; padding-block: .32rem; border-bottom: 1px solid var(--edge); }
@@ -298,6 +331,7 @@ tbody tr:last-child > * { border-bottom: 0; }
 .company-editor .company-label-placeholder { width: 6rem; height: 1.5rem; }
 .company-editor .company-input-placeholder { height: 2.7rem; }
 .company-editor .company-textarea-placeholder { height: 5.65rem; }
+.company-editor .company-logo-row i { height: 6rem; }
 @keyframes pulse { to { opacity: .5; } }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { transition: none !important; animation: none !important; }
