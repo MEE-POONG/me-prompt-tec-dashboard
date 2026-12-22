@@ -3,16 +3,17 @@ import type { FieldDefinition, ContentSection, ContentSectionKey } from "./colle
 import type { ContentRow, Member, Person } from "./types.ts";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { api, errorMessage } from "./api.ts";
+import { api, ApiError, errorMessage } from "./api.ts";
 import { englishKeys } from "./collections.ts";
 import { draftBlocks, ImagePicker, ProjectContent, projectContentPayload } from "./project-content.tsx";
 
 type FieldValue = string | number | boolean;
 
-function Field({ field, value, onChange }: {
+function Field({ field, value, onChange, readOnly }: {
   field: FieldDefinition;
   value: FieldValue | undefined;
   onChange: (key: string, value: string | boolean) => void;
+  readOnly?: boolean;
 }) {
   const { label, type, key, required } = field;
   if (type === "select") return <label className="editor-field">{label}
@@ -25,9 +26,9 @@ function Field({ field, value, onChange }: {
   </label>;
   return <label className="editor-field">{label}
     {type === "textarea"
-      ? <textarea rows={3} required={required} placeholder={field.placeholder} value={String(value ?? "")} onChange={(event) => onChange(key, event.target.value)} />
+      ? <textarea rows={3} required={required} readOnly={readOnly} placeholder={field.placeholder} value={String(value ?? "")} onChange={(event) => onChange(key, event.target.value)} />
       : <input type={type === "slug" ? "text" : type} pattern={type === "slug" ? "[a-z0-9]+(-[a-z0-9]+)*" : undefined}
-        required={required} placeholder={field.placeholder} value={String(value ?? "")} onChange={(event) => onChange(key, event.target.value)} />}
+        required={required} readOnly={readOnly} placeholder={field.placeholder} value={String(value ?? "")} onChange={(event) => onChange(key, event.target.value)} />}
   </label>;
 }
 
@@ -87,11 +88,16 @@ type EditorProps = {
   config: ContentSection;
   item: ContentRow | null;
   people?: Person[];
-  onSaved: () => void;
-  onClose: () => void;
+  onSaved: (saved: ContentRow) => void;
+  onClose?: () => void;
+  onDelete?: () => void;
+  onSessionExpired?: () => void;
+  readOnly?: boolean;
+  notice?: string;
 };
 
-export function Editor({ section, config, item, people = [], onSaved, onClose }: EditorProps) {
+export function Editor({ section, config, item, people = [], onSaved, onClose, onDelete, onSessionExpired, readOnly, notice }: EditorProps) {
+  const company = section === "company";
   const [values, setValues] = useState<Record<string, FieldValue>>(() => {
     const initial: Record<string, FieldValue> = {};
     for (const { key } of config.fields) {
@@ -111,7 +117,7 @@ export function Editor({ section, config, item, people = [], onSaved, onClose }:
   const setValue = (key: string, value: FieldValue) => setValues((previous) => ({ ...previous, [key]: value }));
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || readOnly) return;
     setPending(true);
     setError("");
     const payload: Record<string, unknown> = Object.fromEntries(config.fields.map(({ key, type, defaultValue }) => {
@@ -121,7 +127,7 @@ export function Editor({ section, config, item, people = [], onSaved, onClose }:
       if (type === "url" || (type === "date" && key === "ends_on")) return [key, String(value ?? "").trim() || null];
       return [key, String(value ?? "").trim() || ""];
     }));
-    if (section !== "company") {
+    if (!company) {
       const submitter = (event.nativeEvent as SubmitEvent).submitter;
       payload.published = submitter instanceof HTMLButtonElement && submitter.value === "published";
     }
@@ -130,10 +136,16 @@ export function Editor({ section, config, item, people = [], onSaved, onClose }:
 
     try {
       if (section === "projects") Object.assign(payload, await projectContentPayload(blocks, String(values.cover_url ?? ""), coverFile));
-      await api(item && section !== "company" ? `${section}/${item.id}` : section, { method: item ? "PUT" : "POST", data: payload });
-      onSaved();
+      const saved = await api<ContentRow>(item && !company ? `${section}/${item.id}` : section, {
+        method: item ? "PUT" : "POST", data: payload,
+      });
+      if (!saved) throw new Error("ไม่ได้รับข้อมูลที่บันทึกจากเซิร์ฟเวอร์ กรุณาโหลดหน้าใหม่");
+      onSaved(saved);
     } catch (err) {
-      setError(errorMessage(err));
+      if (onSessionExpired && err instanceof ApiError && err.status === 401) onSessionExpired();
+      else if (company && !item && err instanceof ApiError && err.status === 409) {
+        setError("มีข้อมูลบริษัทอยู่แล้ว กรุณาโหลดหน้าใหม่เพื่อแก้ไขข้อมูลล่าสุด");
+      } else setError(errorMessage(err));
     } finally {
       setPending(false);
     }
@@ -144,22 +156,30 @@ export function Editor({ section, config, item, people = [], onSaved, onClose }:
       {config.fields.map((field) => section === "projects" && field.key === "cover_url"
         ? <ImagePicker key={field.key} label="ภาพหน้าปกโปรเจกต์" url={String(values.cover_url ?? "")} file={coverFile}
           onChange={(url, file) => { setValue("cover_url", url); setCoverFile(file); }} />
-        : <Field key={field.key} field={field} value={values[field.key]} onChange={setValue} />)}
+        : <Field key={field.key} field={field} value={values[field.key]} onChange={setValue} readOnly={readOnly} />)}
       {section === "projects" && <ProjectContent blocks={blocks} onChange={setBlocks} />}
       {englishFields.length > 0 && <fieldset className="english-fields">
         <legend>ข้อมูลภาษาอังกฤษ</legend>
         {englishFields.map((field) => <Field key={field.key} field={{ ...field, label: `${field.label} (EN)`, required: false, placeholder: undefined }}
-          value={english[field.key]} onChange={(key, value) => setEnglish((previous) => ({ ...previous, [key]: String(value) }))} />)}
+          value={english[field.key]} readOnly={readOnly} onChange={(key, value) => setEnglish((previous) => ({ ...previous, [key]: String(value) }))} />)}
       </fieldset>}
       {config.members && <Members people={people} kind={config.memberLabel ?? ""} value={members}
         onChange={setMembers} />}
-      {error && <p className="error" role="alert">{error}</p>}
+      {!company && error && <p className="error" role="alert">{error}</p>}
     </fieldset></div>
-    <div className="editor-actions">
-      {section !== "company" && !isPublished && <button className="secondary" value="draft" disabled={pending}>บันทึกฉบับร่าง</button>}
-      <button className="primary" value="published" disabled={pending}>{pending ? "กำลังบันทึก…" : section === "company" ? "ยืนยันบันทึกข้อมูล" : isPublished ? "บันทึกและเผยแพร่" : "เผยแพร่"}</button>
-      {section !== "company" && isPublished && <button className="secondary" value="draft" disabled={pending}>เลิกเผยแพร่</button>}
-    </div>
+    {(!readOnly || onDelete || notice) && <div className="editor-actions">
+      {company && error && <p className="error editor-message" role="alert">{error}</p>}
+      {notice && !pending && !error && <p className="status-line editor-message" role="status">{notice}</p>}
+      {section === "projects" && pending && (coverFile || blocks.some(block => block.file)) &&
+        <p className="status-line editor-message" role="status">กำลังอัปโหลดรูปและบันทึกผลงาน…</p>}
+      {onDelete && <button className="secondary remove" type="button" disabled={pending} onClick={onDelete}>ลบข้อมูลบริษัท</button>}
+      {!company && !isPublished && <button className="secondary" value="draft" disabled={pending}>บันทึกฉบับร่าง</button>}
+      {!readOnly && <button className="primary" value="published" disabled={pending}>
+        {pending ? "กำลังบันทึก…" : company ? item ? "อัปเดตข้อมูลบริษัท" : "เพิ่มข้อมูลบริษัท" : isPublished ? "บันทึกและเผยแพร่" : "เผยแพร่"}
+      </button>}
+      {!company && isPublished && <button className="secondary" value="draft" disabled={pending}>เลิกเผยแพร่</button>}
+    </div>}
   </form>;
-  return <Drawer title={item ? `แก้ไข${config.singular}` : `เพิ่ม${config.singular}`} onClose={() => { if (!pending) onClose(); }}>{form}</Drawer>;
+  if (company) return form;
+  return <Drawer title={item ? `แก้ไข${config.singular}` : `เพิ่ม${config.singular}`} onClose={() => { if (!pending) onClose?.(); }}>{form}</Drawer>;
 }

@@ -13,6 +13,7 @@ import { Members, Roles } from "./access-ui.tsx";
 import { Avatar, SearchBox, Skeleton, Retry } from "./ui.tsx";
 import { Profile } from "./profile.tsx";
 import { pages, permission, type Session } from "./permissions.ts";
+import { CompanyPanel } from "./company.tsx";
 
 function Brand() {
   return (
@@ -27,13 +28,13 @@ function ContentPanel({
   session,
   onSessionExpired,
 }: {
-  section: ContentSectionKey;
+  section: Exclude<ContentSectionKey, "company">;
   session: Session;
   onSessionExpired: () => void;
 }) {
   const config = sections[section],
     can = (a: "create" | "edit" | "delete") => permission(session, section, a);
-  const result = useLoad<ContentRow | ContentRow[]>(section, onSessionExpired);
+  const result = useLoad<ContentRow[]>(section, onSessionExpired);
   const [editor, setEditor] = useState<{ item: ContentRow | null } | null>(
       null,
     ),
@@ -42,11 +43,7 @@ function ContentPanel({
   const [people, setPeople] = useState<Person[]>([]),
     [error, setError] = useState(""),
     [query, setQuery] = useState("");
-  const rows = result.data
-    ? Array.isArray(result.data)
-      ? result.data
-      : [result.data]
-    : [];
+  const rows = result.data ?? [];
   const name = (row: ContentRow) => String(row[config.name ?? "name"] ?? "");
   const [opening, setOpening] = useState<string | null>(null);
   async function open(item: ContentRow | null) {
@@ -70,7 +67,7 @@ function ContentPanel({
     <>
       <div className="toolbar">
         <SearchBox label="ค้นหาตามชื่อ" value={query} onChange={setQuery} />
-        {can("create") && (section !== "company" || !rows.length) && (
+        {can("create") && (
           <button className="primary" onClick={() => void open(null)} disabled={result.loading || !!result.error || opening !== null}>
             <Plus size={18} />{opening === "new" ? "กำลังเปิด…" : "เพิ่ม" + config.singular}
           </button>
@@ -88,30 +85,24 @@ function ContentPanel({
             <thead>
               <tr>
                 <th>ชื่อ{config.singular}</th>
-                {section !== "company" && <th>สถานะ</th>}
+                <th>สถานะ</th>
                 <th>อัปเดตล่าสุด</th>
                 <th>จัดการ</th>
               </tr>
             </thead>
             <tbody>
               {matching.map((row) => (
-                <tr key={row.id ?? "company"}>
+                <tr key={row.id}>
                   <th scope="row">
                     <button className="row-link" onClick={() => setDetail(row)}>
                       {name(row)}
                     </button>
                   </th>
-                  {section !== "company" && (
-                    <td data-label="สถานะ">
-                      <span
-                        className={
-                          row.published_at ? "status published" : "status"
-                        }
-                      >
-                        {row.published_at ? "เผยแพร่" : "ฉบับร่าง"}
-                      </span>
-                    </td>
-                  )}
+                  <td data-label="สถานะ">
+                    <span className={row.published_at ? "status published" : "status"}>
+                      {row.published_at ? "เผยแพร่" : "ฉบับร่าง"}
+                    </span>
+                  </td>
                   <td data-label="อัปเดตล่าสุด">{dateTime(row.updated_at)}</td>
                   <td>
                     <div className="row-actions">
@@ -188,7 +179,7 @@ function ContentPanel({
       )}
       {del && can("delete") && (
         <DeleteDialog
-          path={section === "company" ? section : section + "/" + del.id}
+          path={section + "/" + del.id}
           name={name(del)}
           onClose={() => setDel(null)}
           onSaved={result.reload}
@@ -376,6 +367,7 @@ export function Admin() {
             session={session} onSessionExpired={expired} /> :
           current === "roles" ? <Roles onSessionExpired={expired} /> :
           current === "internship-applications" ? <Inbox session={session} onSessionExpired={expired} /> :
+          current === "company" ? <CompanyPanel session={session} onSessionExpired={expired} /> :
           <ContentPanel key={current} section={current} session={session} onSessionExpired={expired} />}
       </main>
     </div>

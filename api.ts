@@ -25,6 +25,21 @@ export async function api<T = unknown>(path: string, { method = "GET", data, sig
     body: data ? JSON.stringify(data) : undefined,
   });
   if (!response.ok) {
+    if (path === "projects" || path.startsWith("projects/")) {
+      const detail: { code?: unknown; reference?: unknown } | null = await response.json().catch(() => null);
+      const messages: Record<string, string> = {
+        RESOURCE_NOT_CONFIGURED: "ยังไม่ได้ตั้งค่า ME Resource สำหรับอัปโหลดรูป",
+        RESOURCE_UPLOAD_UNAVAILABLE: "ME Resource ยังรับไฟล์ไม่ได้ กรุณาติดต่อผู้ดูแลหากยังเกิดซ้ำ",
+        RESOURCE_UPLOAD_UNCONFIRMED: "ยังยืนยันผลอัปโหลดรูปกับ ME Resource ไม่ได้ กรุณาแจ้งผู้ดูแลให้ตรวจสอบก่อนลองใหม่",
+        RESOURCE_IMAGE_REJECTED: "ME Resource ปฏิเสธไฟล์ กรุณาเลือกไฟล์รูปอีกครั้ง",
+        RESOURCE_IMAGE_TOO_LARGE: "ไฟล์รูปมีขนาดเกินที่ ME Resource รองรับ กรุณาลดขนาดรูป",
+      };
+      if (typeof detail?.code === "string" && Object.hasOwn(messages, detail.code)) {
+        const reference = typeof detail.reference === "string" && /^[a-f0-9-]{36}$/i.test(detail.reference)
+          ? ` (เลขอ้างอิง ${detail.reference})` : "";
+        throw new ApiError(response.status, messages[detail.code] + reference);
+      }
+    }
     const messages: Record<number, string> = {
       400: "กรุณาตรวจรูปแบบข้อมูลและช่องที่จำเป็น",
       401: "กรุณาเข้าสู่ระบบอีกครั้ง",
@@ -65,5 +80,9 @@ export function useLoad<T>(path: string, onSessionExpired: () => void) {
     return () => controller.abort();
   }, [path, revision, onSessionExpired]);
   const visible = result.path === path ? result : { data: null, error: "", loading: true };
-  return { ...visible, reload: () => setRevision((value) => value + 1) };
+  return {
+    ...visible,
+    reload: () => setRevision((value) => value + 1),
+    replaceData: (data: T | null) => setResult({ path, data, error: "", loading: false }),
+  };
 }

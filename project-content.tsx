@@ -47,7 +47,7 @@ export function ImagePicker({ label, url, file, required, onChange }: {
         setError("");
         onChange(prefix + crypto.randomUUID(), selected);
       }} />
-      <small>JPG, PNG หรือ WebP ไม่เกิน 5 MB ต่อรูป</small>
+      <small>JPG, PNG หรือ WebP ไม่เกิน 5 MB ต่อรูป ระบบอัปโหลดเมื่อบันทึก</small>
     </label>
     {!managed && <label className="editor-field">หรือใช้ URL รูปภาพ
       <input type="url" placeholder="https://…" value={url} required={required} onChange={event => {
