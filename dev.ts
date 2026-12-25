@@ -36,7 +36,7 @@ async function startLocalApi(port: number) {
   if (message !== "ready") throw new Error("Admin API ยังไม่พร้อม");
 }
 
-export async function dev(apiPort = 4318) {
+export async function dev(apiPort = 4319) {
   const infoOnly = process.argv.slice(2).some(arg => ["--help", "-h", "--version", "-v"].includes(arg));
   if (!process.env.COMPANY_API_ORIGIN && !infoOnly) {
     const origin = `http://127.0.0.1:${apiPort}`;
