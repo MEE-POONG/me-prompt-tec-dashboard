@@ -76,12 +76,14 @@ export function DeleteDialog({
   onClose,
   onSaved,
   note,
+  data,
 }: {
   name: string;
   path: string;
   onClose: () => void;
   onSaved: () => void;
   note?: string;
+  data?: unknown;
 }) {
   return (
     <FormDialog
@@ -90,7 +92,7 @@ export function DeleteDialog({
       danger
       onClose={onClose}
       onSave={async () => {
-        await api(path, { method: "DELETE" });
+        await api(path, { method: "DELETE", data });
         onSaved();
       }}
     >

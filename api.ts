@@ -25,6 +25,10 @@ export async function api<T = unknown>(path: string, { method = "GET", data, sig
     body: data ? JSON.stringify(data) : undefined,
   });
   if (!response.ok) {
+    if (path.startsWith("company/ai-express/") && [400, 409, 422, 502].includes(response.status)) {
+      const detail: { error?: unknown; fields?: unknown } | null = await response.json().catch(() => null);
+      if (typeof detail?.error === "string" && !detail.fields) throw new ApiError(response.status, detail.error);
+    }
     if (path === "projects" || path.startsWith("projects/")) {
       const detail: { code?: unknown; reference?: unknown } | null = await response.json().catch(() => null);
       const messages: Record<string, string> = {

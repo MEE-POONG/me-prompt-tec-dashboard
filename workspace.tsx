@@ -13,7 +13,7 @@ import { Members, Roles } from "./access-ui.tsx";
 import { Avatar, SearchBox, Skeleton, Retry } from "./ui.tsx";
 import { Profile } from "./profile.tsx";
 import { pages, permission, type Session } from "./permissions.ts";
-import { CompanyPanel } from "./company.tsx";
+import { CompanyWork, isCompanyWork } from "./company-work.tsx";
 import { WebsiteContentPanel } from "./website-content.tsx";
 
 function Brand() {
@@ -318,7 +318,7 @@ export function Admin() {
     { label: "จัดการผู้ใช้", items: member.root ? ["members", "roles"] : rank && rank <= 2 ? ["members"] : [] },
     { label: "บัญชีของฉัน", items: ["profile"] },
   ];
-  const current = groups.flatMap(g => g.items).find(p => p === screen) ?? "profile";
+  const current = groups.flatMap(g => g.items).find(p => p === (isCompanyWork(screen) ? "company" : screen)) ?? "profile";
   const label = (key: Screen) => key === "members"
     ? member.root ? "รายชื่อแอดมิน" : "สมาชิกในแผนก"
     : navigation[key].label;
@@ -368,7 +368,7 @@ export function Admin() {
             session={session} onSessionExpired={expired} /> :
           current === "roles" ? <Roles onSessionExpired={expired} /> :
           current === "internship-applications" ? <Inbox session={session} onSessionExpired={expired} /> :
-          current === "company" ? <CompanyPanel session={session} onSessionExpired={expired} /> :
+          current === "company" ? <CompanyWork route={screen} session={session} onSessionExpired={expired} /> :
           current === "website-content" ? <WebsiteContentPanel session={session} onSessionExpired={expired} /> :
           <ContentPanel key={current} section={current} session={session} onSessionExpired={expired} />}
       </main>
