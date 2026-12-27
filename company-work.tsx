@@ -27,17 +27,22 @@ function ExpressDonation({ session, onSessionExpired }: PanelProps) {
   const { data, loading, error: loadError, reload, replaceData } = useLoad<CompanyDonation>(path, onSessionExpired);
   const [notice, setNotice] = useState("");
   const { busy, error, run } = useExpressAction(onSessionExpired);
+  const canCreate = permission(session, "company", "create");
   const canEdit = permission(session, "company", "edit");
+  const canDelete = permission(session, "company", "delete");
+  const canSave = canEdit || (!data && canCreate);
+  const canDisable = canDelete || canEdit;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!window.confirm("ยืนยันเผยแพร่บัญชีของบริษัทในส่วนสนับสนุน AI Express หรือไม่?")) return;
     const form = new FormData(event.currentTarget);
     const account = String(form.get("account"));
-    const data = { bank: String(form.get("bank")).trim(), company: String(form.get("company")).trim(), account };
+    const values = { bank: String(form.get("bank")).trim(), company: String(form.get("company")).trim(), account };
+    const method = !data && canCreate ? "POST" : "PUT";
     setNotice("");
     void run("save", async () => {
-      await api(path, { method: "PUT", data });
-      replaceData({ ...data, account: account.replace(/\D/g, "") });
+      await api(path, { method, data: values });
+      replaceData({ ...values, account: account.replace(/\D/g, "") });
       setNotice("เผยแพร่ข้อมูลบัญชีสนับสนุน AI Express แล้ว");
     });
   }
@@ -45,7 +50,7 @@ function ExpressDonation({ session, onSessionExpired }: PanelProps) {
     if (!window.confirm("ปิดการแสดงบัญชีสนับสนุน AI Express บนหน้าบ้านหรือไม่?")) return;
     setNotice("");
     void run("disable", async () => {
-      await api(path, { method: "PUT", data: { disable: true } });
+      await api(path, canDelete ? { method: "DELETE" } : { method: "PUT", data: { disable: true } });
       replaceData(null);
       setNotice("ปิดการแสดงบัญชีสนับสนุนแล้ว");
     });
@@ -61,18 +66,18 @@ function ExpressDonation({ session, onSessionExpired }: PanelProps) {
     </div> : (!loadError || data) && <>
       <p className="muted">{data ? "บัญชีนี้แสดงในส่วนสนับสนุน AI Express บนหน้าบ้าน" : "ยังไม่เปิดแสดงบัญชีสนับสนุนบนหน้าบ้าน"}</p>
       {notice && <p className="status-line" role="status">{notice}</p>}
-      {(canEdit || data) && <form className="express-form" onSubmit={submit}
+      {(canSave || data) && <form className="express-form" onSubmit={submit}
         key={JSON.stringify(data)} aria-label="บัญชีสนับสนุน AI Express">
-        <fieldset className="express-fields" disabled={!canEdit || !!busy}>
+        <fieldset className="express-fields" disabled={!canSave || !!busy}>
           {donationFields.map(([key, label, maxLength]) => <label className="editor-field" key={key}>{label}
             <input name={key} required defaultValue={data?.[key] ?? ""} maxLength={maxLength}
               inputMode={key === "account" ? "numeric" : undefined} />
           </label>)}
         </fieldset>
         {error && <p className="error" role="alert">{error}</p>}
-        {canEdit && <div className="express-actions">
-          <button className="primary" disabled={!!busy}>{busy === "save" ? "กำลังบันทึก…" : "เผยแพร่บัญชีบริษัท"}</button>
-          {data && <button type="button" className="secondary" onClick={disable} disabled={!!busy}>
+        {(canSave || (data && canDisable)) && <div className="express-actions">
+          {canSave && <button className="primary" disabled={!!busy}>{busy === "save" ? "กำลังบันทึก…" : "เผยแพร่บัญชีบริษัท"}</button>}
+          {data && canDisable && <button type="button" className="secondary" onClick={disable} disabled={!!busy}>
             {busy === "disable" ? "กำลังปิด…" : "ปิดการแสดงบัญชี"}
           </button>}
         </div>}

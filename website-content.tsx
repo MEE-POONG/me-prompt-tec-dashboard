@@ -5,11 +5,10 @@ import { FormDialog } from "./dialogs.tsx";
 import { permission, type Session } from "./permissions.ts";
 import { encodeImage } from "./project-content.tsx";
 import { Retry } from "./ui.tsx";
-import { WebsiteTypographyEditor, type TypographyCatalog, type TypographySettings } from "./website-typography.tsx";
 
 type TextEntry = { key: string; label: string; category: string; long: boolean; th: string; en: string; custom: boolean };
 type MediaEntry = { key: string; label: string; type: "gif" | "still"; filename: string; url: string; custom: boolean };
-type Catalog = { text: TextEntry[]; media: MediaEntry[]; typography?: TypographyCatalog };
+type Catalog = { text: TextEntry[]; media: MediaEntry[] };
 const endpoint = "website-content";
 const imageLimit = 5 * 1024 * 1024;
 
@@ -50,43 +49,24 @@ function WebsiteSkeleton() {
 }
 
 export function WebsiteContentPanel({ session, onSessionExpired }: { session: Session; onSessionExpired: () => void }) {
-  const { data, error, loading, reload, replaceData } = useLoad<Catalog>(endpoint, onSessionExpired);
-  const [tab, setTab] = useState<"text" | "media" | "typography">("text");
+  const { data, error, loading, reload } = useLoad<Catalog>(endpoint, onSessionExpired);
+  const [tab, setTab] = useState<"text" | "media">("text");
   const [category, setCategory] = useState("");
-  const [fontSection, setFontSection] = useState("");
-  const [publishing, setPublishing] = useState(false);
   const [editing, setEditing] = useState<TextEntry | MediaEntry>();
   const [resetting, setResetting] = useState<TextEntry | MediaEntry>();
   const [playing, setPlaying] = useState<string>();
   const [notice, setNotice] = useState("");
   const [version, setVersion] = useState(0);
   const categoryId = useId();
+  const canCreate = permission(session, endpoint, "create");
   const canEdit = permission(session, endpoint, "edit");
+  const canSave = (entry: TextEntry | MediaEntry) => canEdit || (canCreate && !entry.custom);
   const canReset = permission(session, endpoint, "delete");
 
   if (loading && !data) return <WebsiteSkeleton />;
   if (!data) return error ? <Retry message={error} reload={reload} /> : <p className="empty">ยังไม่มีข้อมูลหน้าเว็บ</p>;
   const categories = [...new Set(data.text.map(entry => entry.category))];
   const categoryValue = category || categories[0];
-  const typography = data.typography;
-  const selectedSection = typography?.sections.find(section => section.key === fontSection) ?? typography?.sections[0];
-
-  async function publishTypography(settings: TypographySettings) {
-    if (!data || !typography || !selectedSection) return;
-    setPublishing(true);
-    setNotice("");
-    try {
-      await api(`${endpoint}/typography/${selectedSection.key}`, { method: "PUT", data: settings });
-      replaceData({ ...data, typography: { ...typography, sections: typography.sections.map(section =>
-        section.key === selectedSection.key ? { ...section, settings } : section) } });
-      setNotice("บันทึกฟอนต์และเผยแพร่แล้ว");
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onSessionExpired();
-      throw err;
-    } finally {
-      setPublishing(false);
-    }
-  }
 
   function updated(message: string) {
     setNotice(message);
@@ -95,19 +75,20 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
   }
 
   async function save(entry: TextEntry | MediaEntry, form: FormData) {
+    const method = !entry.custom && canCreate ? "POST" : "PUT";
     try {
       if ("th" in entry) {
         const th = String(form.get("th") ?? "");
         const en = String(form.get("en") ?? "");
         if (!th.trim() || !en.trim()) throw new Error("กรอกข้อความให้ครบทั้งสองภาษา");
-        await api(`${endpoint}/${entry.key}`, { method: "PUT", data: { th, en } });
+        await api(`${endpoint}/${entry.key}`, { method, data: { th, en } });
       } else {
         const file = form.get("image");
         if (!(file instanceof File) || !file.size || file.size > imageLimit)
           throw new Error("กรุณาเลือกไฟล์ขนาดไม่เกิน 5 MB");
         const types = entry.type === "gif" ? ["image/gif"] : ["image/png", "image/webp", "image/jpeg"];
         if (file.type && !types.includes(file.type)) throw new Error("กรุณาเลือกไฟล์ตามชนิดที่ระบุ");
-        await api(`${endpoint}/${entry.key}`, { method: "PUT", data: { filename: file.name, data: await encodeImage(file) } });
+        await api(`${endpoint}/${entry.key}`, { method, data: { filename: file.name, data: await encodeImage(file) } });
       }
       updated("บันทึกและเผยแพร่แล้ว");
     } catch (err) {
@@ -117,7 +98,7 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
   }
 
   const entries = tab === "media" ? data.media : data.text.filter(entry => entry.category === categoryValue);
-  function selectTab(tab: "text" | "media" | "typography") {
+  function selectTab(tab: "text" | "media") {
     setTab(tab);
     setPlaying(undefined);
     setNotice("");
@@ -126,36 +107,25 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
   return <div className="website-content-page">
     <div className="website-toolbar panel">
       <div className="website-tabs" aria-label="ประเภทข้อมูล">
-        <button type="button" aria-pressed={tab === "text"} disabled={publishing} onClick={() => selectTab("text")}>
+        <button type="button" aria-pressed={tab === "text"} onClick={() => selectTab("text")}>
           <Type size={18} aria-hidden />ข้อความ
         </button>
-        <button type="button" aria-pressed={tab === "media"} disabled={publishing} onClick={() => selectTab("media")}>
+        <button type="button" aria-pressed={tab === "media"} onClick={() => selectTab("media")}>
           <Image size={18} aria-hidden />รูปและ GIF
         </button>
-        <button type="button" aria-pressed={tab === "typography"} disabled={publishing} onClick={() => selectTab("typography")}>
+        <a href="#/website-typography">
           <TextCursorInput size={18} aria-hidden />ฟอนต์
-        </button>
+        </a>
       </div>
       {tab === "text" && categories.length > 0 && <label htmlFor={categoryId} className="website-category">ส่วนของเว็บไซต์
         <select id={categoryId} value={categoryValue} onChange={event => { setCategory(event.target.value); setNotice(""); }}>
           {categories.map(option => <option key={option}>{option}</option>)}
         </select>
       </label>}
-      {tab === "typography" && typography && selectedSection && <label htmlFor={categoryId} className="website-category">หมวดเว็บไซต์
-        <select id={categoryId} disabled={publishing} value={selectedSection.key} onChange={event => {
-          setFontSection(event.target.value);
-          setNotice("");
-        }}>
-          {typography.sections.map(section => <option key={section.key} value={section.key}>{section.label}</option>)}
-        </select>
-      </label>}
     </div>
     {notice && <p className="status-line" role="status">{notice}</p>}
     {error && <Retry message={error} reload={reload} />}
-    {tab === "typography" ? (typography && selectedSection
-      ? <WebsiteTypographyEditor key={selectedSection.key} catalog={typography} section={selectedSection}
-        canEdit={canEdit} pending={publishing} onPublish={publishTypography} />
-      : <p className="empty">ยังไม่มีข้อมูลฟอนต์</p>) : entries.length ? <div className="website-grid">
+    {entries.length ? <div className="website-grid">
       {entries.map(entry => {
         const media = "url" in entry;
         const gif = media && entry.type === "gif";
@@ -176,12 +146,12 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
               <div><dt>ไทย</dt><dd lang="th">{entry.th}</dd></div>
               <div><dt>EN</dt><dd lang="en">{entry.en}</dd></div>
             </dl>}
-          {(canEdit || (canReset && entry.custom)) && <div className="website-entry-actions">
+          {(canSave(entry) || (canReset && entry.custom)) && <div className="website-entry-actions">
             {canReset && entry.custom && <button type="button" className="secondary" disabled={loading}
               aria-label={"คืนค่าเริ่มต้น " + entry.label} onClick={() => setResetting(entry)}>
               <RotateCcw size={16} aria-hidden />คืนค่าเริ่มต้น
             </button>}
-            {canEdit && <button type="button" className="secondary" disabled={loading}
+            {canSave(entry) && <button type="button" className="secondary" disabled={loading}
               aria-label={(media ? "เปลี่ยนไฟล์ " : "แก้ไข ") + entry.label} onClick={() => setEditing(entry)}>
               <Pencil size={16} aria-hidden />{media ? "เปลี่ยนไฟล์" : "แก้ไข"}
             </button>}
@@ -189,7 +159,7 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
         </article>;
       })}
     </div> : <p className="empty">ยังไม่มีข้อมูลในส่วนนี้</p>}
-    {editing && canEdit && <FormDialog title={editing.label} label="บันทึกและเผยแพร่" onClose={() => setEditing(undefined)}
+    {editing && canSave(editing) && <FormDialog title={editing.label} label="บันทึกและเผยแพร่" onClose={() => setEditing(undefined)}
       onSave={form => save(editing, form)}>
       {"url" in editing ? <MediaSettings entry={editing} /> :
         (["th", "en"] as const).map(lang => <label key={lang} className="editor-field">

@@ -2,7 +2,7 @@ import type { FormEvent, ReactNode } from "react";
 import type { FieldDefinition, ContentSection, ContentSectionKey } from "./collections.ts";
 import type { ContentRow, Member, Person } from "./types.ts";
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { api, ApiError, errorMessage } from "./api.ts";
 import { englishKeys } from "./collections.ts";
 import { draftBlocks, encodeImage, ImagePicker, ProjectContent, projectContentPayload } from "./project-content.tsx";
@@ -39,30 +39,57 @@ function Members({ kind, people, value, onChange }: {
   value: Member[];
   onChange: (value: Member[]) => void;
 }) {
-  const selected = new Map(value.map((item) => [item.person_id, item]));
+  const positions = new Map(value.map((item, index) => [item.person_id, index]));
   const [query, setQuery] = useState("");
-  const filtered = query.trim() ? people.filter((person) => person.display_name.toLowerCase().includes(query.trim().toLowerCase())) : people;
+  const search = query.trim().toLowerCase();
+  const filtered = people.filter(person => person.display_name.toLowerCase().includes(search))
+    .sort((a, b) => (positions.get(a.id) ?? value.length) - (positions.get(b.id) ?? value.length));
+
+  function move(index: number, offset: -1 | 1) {
+    const destination = index + offset;
+    if (destination < 0 || destination >= value.length) return;
+    const next = [...value];
+    [next[index], next[destination]] = [next[destination], next[index]];
+    onChange(next);
+  }
+
   return <fieldset className="membership">
     <legend>{kind}</legend>
     {people.length ? <>
-      <input type="search" aria-label={`ค้นหา${kind}`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ค้นหาตามชื่อ" />
+      <input type="search" aria-label={`ค้นหา${kind}`} value={query} onChange={event => setQuery(event.target.value)} placeholder="ค้นหาตามชื่อ" />
       <div className="member-options">
-        {filtered.map((person) => <div className="member-option" key={person.id}>
-          <label className="check-row"><input type="checkbox" checked={selected.has(person.id)}
-            onChange={(event) => onChange(event.target.checked
-              ? [...value, { person_id: person.id, role: "" }]
-              : value.filter((item) => item.person_id !== person.id))} />
-            <span>{person.display_name}<small>{person.is_staff ? "บุคลากร" : "นักศึกษาฝึกงาน"}</small></span>
-          </label>
-          {selected.has(person.id) && <div className="member-roles">
-            {(["role", "role_en"] as const).map((name) => {
-              const label = name === "role" ? "บทบาท" : "บทบาท (EN)";
-              return <input key={name} aria-label={`${label}ของ ${person.display_name}`} placeholder={label}
-                value={selected.get(person.id)?.[name] || ""} onChange={(event) => onChange(value.map((item) => item.person_id === person.id
-                  ? { ...item, [name]: event.target.value } : item))} />;
-            })}
-          </div>}
-        </div>)}
+        {filtered.map(person => {
+          const index = positions.get(person.id);
+          return <div className="member-option" key={person.id}>
+            <label className="check-row"><input type="checkbox" checked={index !== undefined}
+              onChange={event => onChange(event.target.checked
+                ? [...value, { person_id: person.id, role: "" }]
+                : value.filter(item => item.person_id !== person.id))} />
+              <span>{person.display_name}<small>{person.is_staff ? "บุคลากร" : "นักศึกษาฝึกงาน"}</small></span>
+            </label>
+            {index !== undefined && <>
+              <div className="member-roles">
+                {(["role", "role_en"] as const).map(name => {
+                  const label = name === "role" ? "บทบาท" : "บทบาท (EN)";
+                  return <input key={name} aria-label={`${label}ของ ${person.display_name}`} placeholder={label}
+                    value={value[index][name] || ""} onChange={event => onChange(value.map((item, position) =>
+                      position === index ? { ...item, [name]: event.target.value } : item))} />;
+                })}
+              </div>
+              {value.length > 1 && <div className="row-actions">
+                <small className="muted">ลำดับ {index + 1}</small>
+                <button type="button" className="icon-button" disabled={index === 0}
+                  aria-label={"เลื่อนขึ้น " + person.display_name} onClick={() => move(index, -1)}>
+                  <ArrowUp size={16} aria-hidden />
+                </button>
+                <button type="button" className="icon-button" disabled={index === value.length - 1}
+                  aria-label={"เลื่อนลง " + person.display_name} onClick={() => move(index, 1)}>
+                  <ArrowDown size={16} aria-hidden />
+                </button>
+              </div>}
+            </>}
+          </div>;
+        })}
         {!filtered.length && <p className="muted">ไม่พบตามชื่อที่ค้นหา</p>}
       </div>
     </> : <p className="muted">เพิ่มข้อมูลบุคคลจากเมนูทีมงานก่อน</p>}

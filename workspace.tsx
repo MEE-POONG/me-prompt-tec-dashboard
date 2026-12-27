@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Login, initialToken } from "./login.tsx";
-import { LogOut, Plus, Layers, UsersRound, UserRound, Menu, X, ChevronRight } from "lucide-react";
+import { LogOut, Plus, Layers, TextCursorInput, UsersRound, UserRound, Menu, X, ChevronRight } from "lucide-react";
 import logo from "./assets/me-logo.webp";
 import { api, dateTime, errorMessage, useLoad } from "./api.ts";
 import { sections, type ContentSectionKey } from "./collections.ts";
@@ -15,6 +15,7 @@ import { Profile } from "./profile.tsx";
 import { pages, permission, type Session } from "./permissions.ts";
 import { CompanyWork, isCompanyWork } from "./company-work.tsx";
 import { WebsiteContentPanel } from "./website-content.tsx";
+import { WebsiteTypographyPanel } from "./website-typography.tsx";
 
 function Brand() {
   return (
@@ -132,8 +133,8 @@ function ContentPanel({
           </table>
         </div>
       ) : (
-        <p className="empty">
-          {query ? "ไม่พบรายการตามชื่อที่ค้นหา" : "ยังไม่มีรายการ"}
+        <p className="empty collection-empty" role="status">
+          {query ? "ไม่พบรายการตามชื่อที่ค้นหา" : "ยังไม่มีรายการ" + config.singular}
         </p>
       )}
       {detail && (
@@ -204,6 +205,7 @@ function ContentPanel({
 
 const navigation = {
   ...sections,
+  "website-typography": { label: "ฟอนต์เว็บไซต์", icon: TextCursorInput },
   members: { label: "สมาชิกและการอนุมัติ", icon: UsersRound },
   roles: { label: "แผนกและตำแหน่ง", icon: Layers },
   profile: { label: "โปรไฟล์ของฉัน", icon: UserRound },
@@ -313,8 +315,14 @@ export function Admin() {
     {signout}{alert}
   </AccessCard>;
 
+  const websitePages: Screen[] = pages.filter(page => permission(session, page, "view"));
+  if (websitePages.length) {
+    const companyIndex = websitePages.indexOf("company");
+    const contentIndex = websitePages.indexOf("website-content");
+    websitePages.splice(Math.max(companyIndex, contentIndex) + 1, 0, "website-typography");
+  }
   const groups: { label: string; items: Screen[] }[] = [
-    { label: "จัดการเว็บไซต์", items: pages.filter(p => permission(session, p, "view")) },
+    { label: "จัดการเว็บไซต์", items: websitePages },
     { label: "จัดการผู้ใช้", items: member.root ? ["members", "roles"] : rank && rank <= 2 ? ["members"] : [] },
     { label: "บัญชีของฉัน", items: ["profile"] },
   ];
@@ -370,6 +378,7 @@ export function Admin() {
           current === "internship-applications" ? <Inbox session={session} onSessionExpired={expired} /> :
           current === "company" ? <CompanyWork route={screen} session={session} onSessionExpired={expired} /> :
           current === "website-content" ? <WebsiteContentPanel session={session} onSessionExpired={expired} /> :
+          current === "website-typography" ? <WebsiteTypographyPanel session={session} onSessionExpired={expired} /> :
           <ContentPanel key={current} section={current} session={session} onSessionExpired={expired} />}
       </main>
     </div>

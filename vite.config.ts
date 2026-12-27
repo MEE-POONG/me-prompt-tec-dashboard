@@ -1,16 +1,7 @@
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
+import { basename } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-
-function readAdminOrigin(file: URL) {
-  try {
-    return parseEnv(readFileSync(file, "utf8")).ADMIN_ORIGIN;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-}
+import { companyApiAddress, readEnvFile } from "./dev-env.ts";
 
 export default defineConfig(({ command }) => {
   const plugins = [react()];
@@ -18,8 +9,8 @@ export default defineConfig(({ command }) => {
 
   // Match the API's precedence: shell, API .env, Admin .env.
   const origin = process.env.ADMIN_ORIGIN
-    ?? readAdminOrigin(new URL("../me-prompt-tec/.env", import.meta.url))
-    ?? readAdminOrigin(new URL(".env", import.meta.url))
+    ?? readEnvFile(new URL("../me-prompt-tec/.env", import.meta.url)).ADMIN_ORIGIN
+    ?? readEnvFile(new URL(".env", import.meta.url)).ADMIN_ORIGIN
     ?? "http://127.0.0.1:4318";
   const address = URL.parse(origin);
   if (!address || address.protocol !== "http:"
@@ -28,11 +19,13 @@ export default defineConfig(({ command }) => {
     throw new Error("ADMIN_ORIGIN สำหรับ Vite ต้องเป็น HTTP origin ในเครื่อง เช่น http://127.0.0.1:4318");
   }
 
+  // An already-running launcher may reload this config before it has the pinned API origin.
+  const launchedFromAdmin = basename(process.argv[1] ?? "") === "dev.ts";
   const local = {
     host: address.hostname,
     port: Number(address.port || 80),
     strictPort: true,
-    proxy: { "/api/admin": process.env.COMPANY_API_ORIGIN ?? "http://127.0.0.1:4319" },
+    proxy: { "/api/admin": companyApiAddress(launchedFromAdmin).origin },
   };
   return { plugins, server: local, preview: local };
 });
