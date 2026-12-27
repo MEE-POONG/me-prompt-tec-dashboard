@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { Film, Image, Pencil, RotateCcw, Type } from "lucide-react";
+import { Film, Image, Pencil, RotateCcw, TextCursorInput, Type } from "lucide-react";
 import { api, ApiError, useLoad } from "./api.ts";
 import { FormDialog } from "./dialogs.tsx";
 import { permission, type Session } from "./permissions.ts";
@@ -58,7 +58,9 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
   const [notice, setNotice] = useState("");
   const [version, setVersion] = useState(0);
   const categoryId = useId();
+  const canCreate = permission(session, endpoint, "create");
   const canEdit = permission(session, endpoint, "edit");
+  const canSave = (entry: TextEntry | MediaEntry) => canEdit || (canCreate && !entry.custom);
   const canReset = permission(session, endpoint, "delete");
 
   if (loading && !data) return <WebsiteSkeleton />;
@@ -73,19 +75,20 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
   }
 
   async function save(entry: TextEntry | MediaEntry, form: FormData) {
+    const method = !entry.custom && canCreate ? "POST" : "PUT";
     try {
       if ("th" in entry) {
         const th = String(form.get("th") ?? "");
         const en = String(form.get("en") ?? "");
         if (!th.trim() || !en.trim()) throw new Error("กรอกข้อความให้ครบทั้งสองภาษา");
-        await api(`${endpoint}/${entry.key}`, { method: "PUT", data: { th, en } });
+        await api(`${endpoint}/${entry.key}`, { method, data: { th, en } });
       } else {
         const file = form.get("image");
         if (!(file instanceof File) || !file.size || file.size > imageLimit)
           throw new Error("กรุณาเลือกไฟล์ขนาดไม่เกิน 5 MB");
         const types = entry.type === "gif" ? ["image/gif"] : ["image/png", "image/webp", "image/jpeg"];
         if (file.type && !types.includes(file.type)) throw new Error("กรุณาเลือกไฟล์ตามชนิดที่ระบุ");
-        await api(`${endpoint}/${entry.key}`, { method: "PUT", data: { filename: file.name, data: await encodeImage(file) } });
+        await api(`${endpoint}/${entry.key}`, { method, data: { filename: file.name, data: await encodeImage(file) } });
       }
       updated("บันทึกและเผยแพร่แล้ว");
     } catch (err) {
@@ -95,15 +98,24 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
   }
 
   const entries = tab === "media" ? data.media : data.text.filter(entry => entry.category === categoryValue);
+  function selectTab(tab: "text" | "media") {
+    setTab(tab);
+    setPlaying(undefined);
+    setNotice("");
+  }
+
   return <div className="website-content-page">
     <div className="website-toolbar panel">
       <div className="website-tabs" aria-label="ประเภทข้อมูล">
-        <button type="button" aria-pressed={tab === "text"} onClick={() => { setTab("text"); setPlaying(undefined); setNotice(""); }}>
+        <button type="button" aria-pressed={tab === "text"} onClick={() => selectTab("text")}>
           <Type size={18} aria-hidden />ข้อความ
         </button>
-        <button type="button" aria-pressed={tab === "media"} onClick={() => { setTab("media"); setNotice(""); }}>
+        <button type="button" aria-pressed={tab === "media"} onClick={() => selectTab("media")}>
           <Image size={18} aria-hidden />รูปและ GIF
         </button>
+        <a href="#/website-typography">
+          <TextCursorInput size={18} aria-hidden />ฟอนต์
+        </a>
       </div>
       {tab === "text" && categories.length > 0 && <label htmlFor={categoryId} className="website-category">ส่วนของเว็บไซต์
         <select id={categoryId} value={categoryValue} onChange={event => { setCategory(event.target.value); setNotice(""); }}>
@@ -134,12 +146,12 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
               <div><dt>ไทย</dt><dd lang="th">{entry.th}</dd></div>
               <div><dt>EN</dt><dd lang="en">{entry.en}</dd></div>
             </dl>}
-          {(canEdit || (canReset && entry.custom)) && <div className="website-entry-actions">
+          {(canSave(entry) || (canReset && entry.custom)) && <div className="website-entry-actions">
             {canReset && entry.custom && <button type="button" className="secondary" disabled={loading}
               aria-label={"คืนค่าเริ่มต้น " + entry.label} onClick={() => setResetting(entry)}>
               <RotateCcw size={16} aria-hidden />คืนค่าเริ่มต้น
             </button>}
-            {canEdit && <button type="button" className="secondary" disabled={loading}
+            {canSave(entry) && <button type="button" className="secondary" disabled={loading}
               aria-label={(media ? "เปลี่ยนไฟล์ " : "แก้ไข ") + entry.label} onClick={() => setEditing(entry)}>
               <Pencil size={16} aria-hidden />{media ? "เปลี่ยนไฟล์" : "แก้ไข"}
             </button>}
@@ -147,7 +159,7 @@ export function WebsiteContentPanel({ session, onSessionExpired }: { session: Se
         </article>;
       })}
     </div> : <p className="empty">ยังไม่มีข้อมูลในส่วนนี้</p>}
-    {editing && canEdit && <FormDialog title={editing.label} label="บันทึกและเผยแพร่" onClose={() => setEditing(undefined)}
+    {editing && canSave(editing) && <FormDialog title={editing.label} label="บันทึกและเผยแพร่" onClose={() => setEditing(undefined)}
       onSave={form => save(editing, form)}>
       {"url" in editing ? <MediaSettings entry={editing} /> :
         (["th", "en"] as const).map(lang => <label key={lang} className="editor-field">

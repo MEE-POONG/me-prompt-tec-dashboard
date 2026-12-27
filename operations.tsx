@@ -213,9 +213,9 @@ export function Edges({
       null,
     ),
     [del, setDel] = useState<NetworkEdge | null>(null);
-  const names = new Map(nodes.map((n) => [n.id, n.name])),
-    name = (e: NetworkEdge) =>
-      names.get(e.source_id) + " → " + names.get(e.target_id);
+  const names = new Map(nodes.map((n) => [n.id, n.name]));
+  const name = (edge: NetworkEdge) => names.get(edge.source_id) + " → " + names.get(edge.target_id);
+  const edgePath = (edge: NetworkEdge) => path + "/" + edge.source_id + "/" + edge.target_id;
   return (
     <section className="edge-section">
       <div className="toolbar">
@@ -263,11 +263,11 @@ export function Edges({
           onClose={() => setEditor(null)}
           onSave={(f) =>
             mutate(
-              path,
+              editor.row ? edgePath(editor.row) : path,
               editor.row ? "PUT" : "POST",
               {
-                source_id: editor.row?.source_id ?? f.get("source_id"),
-                target_id: editor.row?.target_id ?? f.get("target_id"),
+                source_id: f.get("source_id"),
+                target_id: f.get("target_id"),
                 label: f.get("label"),
                 label_en: f.get("label_en"),
               },
@@ -281,7 +281,6 @@ export function Edges({
               <select
                 name={k}
                 defaultValue={editor.row?.[k] ?? ""}
-                disabled={!!editor.row}
                 required
               >
                 <option value="" disabled>
@@ -316,7 +315,7 @@ export function Edges({
       {del && permission(session, page, "delete") && (
         <DeleteDialog
           name={name(del)}
-          path={path + "/" + del.source_id + "/" + del.target_id}
+          path={edgePath(del)}
           onSaved={reload}
           onClose={() => setDel(null)}
         />
