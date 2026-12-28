@@ -5,7 +5,9 @@
   "scripts": {
     "dev": "node lab/run.mjs",
     "test": "node --test --test-concurrency=1 lab/verify.mjs lab/verify-auth.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "~5.9.3"
   }
 }
-
-
