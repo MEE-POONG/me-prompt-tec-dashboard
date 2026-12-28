@@ -12,7 +12,11 @@
 
 ## ตั้งค่าในเครื่อง
 
+<<<<<<< HEAD
 ค่าเริ่มต้นของ ADMIN_EMAIL ตรงตามใบงาน แก้ได้โดยตั้งตัวแปร ADMIN_EMAIL ให้ตรงบัญชีที่ต้องการในฐานทดสอบที่แยกไว้ Google และ SMTP เปิดเมื่อมีค่าที่ใช้ครบ สำหรับ Google คำสั่ง npm.cmd run dev ใช้คู่จากเทอร์มินัลก่อน จากนั้นจึงอ่านเฉพาะคู่ Google จาก .env ในโฟลเดอร์หลังบ้าน ในแหล่งเดียวกันคู่ MEPT_GOOGLE_* ที่ครบมีลำดับก่อน AUTH_GOOGLE_* สำหรับค่าอื่นให้กำหนดในเทอร์มินัล หรือเปิดด้วย node --env-file=.env.auth lab/run.mjs
+=======
+กำหนด `ADMIN_EMAIL` ให้ตรงกับบัญชีที่ต้องการในฐานทดสอบของเครื่องนั้น Google และ SMTP ปิดตามค่าเริ่มต้น คัดลอก `.env.auth.example` เป็น `.env.auth` แล้วกรอกค่าที่ต้องการ หรือกำหนดผ่านตัวแปรในเทอร์มินัล จากนั้นเปิดด้วย `npm run dev` Git จะข้ามไฟล์ `.env.auth`
+>>>>>>> codex/team-dev-setup
 
 | ตัวแปร | ใช้สำหรับ |
 |---|---|
@@ -23,7 +27,7 @@
 | MEPT_SMTP_PORT และ MEPT_SMTP_FROM | พอร์ตเริ่มต้น 587 และอีเมลผู้ส่งใช้บัญชี SMTP ตามค่าเริ่มต้น |
 | MEPT_MAIL_TEST_TO | อีเมลผู้รับทดสอบที่อนุมัติแล้ว คั่นด้วยจุลภาค ระบบไม่ส่งถึงที่อยู่อื่น |
 
-หากจะแก้พอร์ตด้วย MEPT_PORT ให้ลงทะเบียน redirect URI ให้ตรงพอร์ตนั้นด้วย สำหรับขั้นทดสอบนี้เซิร์ฟเวอร์รับเฉพาะ 127.0.0.1 และใช้ฐาน mongoDBTEST การยืนยันตัวตนใช้บัญชีกับเซสชันจริงของต้นแบบในสอง collection ใหม่ แยกจาก AdminMember, AdminRole, AdminSession และ PasswordChallenge ที่ใช้ทดสอบ CRUD ระยะก่อน ตัวเลือกสลับบทบาทแบบรอบก่อนมีเฉพาะชุดทดสอบ CRUD เท่านั้น
+หากจะแก้พอร์ตด้วย `MEPT_PORT` ตอนรันผ่าน Node.js ให้ลงทะเบียน redirect URI ให้ตรงพอร์ตนั้นด้วย การรันตามคู่มือเปิดให้เข้าจาก `127.0.0.1` ของเครื่องตัวเองและใช้ฐาน `mongoDBTEST` การยืนยันตัวตนใช้บัญชีกับเซสชันจริงของต้นแบบในสอง collection ใหม่ แยกจาก AdminMember, AdminRole, AdminSession และ PasswordChallenge ที่ใช้ทดสอบ CRUD ระยะก่อน ตัวเลือกสลับบทบาทแบบรอบก่อนมีเฉพาะชุดทดสอบ CRUD เท่านั้น
 
 แหล่งอ้างอิง [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect), [Google ID token verification](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token) และ [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
