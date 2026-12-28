@@ -3,23 +3,26 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.18.0"
   },
   "scripts": {
-    "dev": "node lab/run.mjs",
-    "test": "node --test --test-concurrency=1 lab/verify.mjs lab/verify-auth.mjs"
+    "build": "tsc -p tsconfig.ui.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "predev": "npm run build",
+    "dev": "node lab/run.ts",
+    "pretest": "npm run build",
+    "test": "node --test --test-concurrency=1 lab/verify.ts lab/verify-auth.ts"
   },
-<<<<<<< HEAD
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "@types/nodemailer": "^8.0.2",
     "typescript": "~5.9.3"
-=======
+  },
   "dependencies": {
     "@prisma/client": "^6.19.3",
     "google-auth-library": "^10.9.1",
     "mongodb-memory-server-core": "^11.4.0",
     "nodemailer": "^8.0.11",
     "prisma": "^6.19.3"
->>>>>>> codex/team-dev-setup
   }
 }

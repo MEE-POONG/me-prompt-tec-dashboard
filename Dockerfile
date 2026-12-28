@@ -11,5 +11,7 @@ COPY package.json package-lock.json ./
 RUN npm ci && mkdir .lab-runtime
 COPY lab ./lab
 COPY prisma ./prisma
+COPY tsconfig.json tsconfig.ui.json ./
+RUN npm run build
 
-CMD ["node", "lab/run.mjs"]
+CMD ["node", "lab/run.ts"]

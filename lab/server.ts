@@ -6,8 +6,8 @@ import { createAccountAuth } from './auth.ts'
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
-  '/account-ui.mjs': ['account-ui.mjs', 'text/javascript; charset=utf-8'],
-  '/app.mjs': ['app.mjs', 'text/javascript; charset=utf-8'],
+  '/account-ui.js': ['../../dist/ui/account-ui.js', 'text/javascript; charset=utf-8'],
+  '/app.js': ['../../dist/ui/app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 }
 const roles = { admin: 'ผู้ดูแลทดสอบ', editor: 'เจ้าหน้าที่เนื้อหา', viewer: 'ผู้ตรวจอ่าน' }

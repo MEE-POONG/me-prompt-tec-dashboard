@@ -1,6 +1,8 @@
 *
 !package.json
 !package-lock.json
+!tsconfig.json
+!tsconfig.ui.json
 !lab/
 !lab/**
 !prisma/

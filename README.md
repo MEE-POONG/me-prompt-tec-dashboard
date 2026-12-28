@@ -4,11 +4,8 @@
 
 ## เปิดในเครื่อง
 
-ติดตั้ง [Git](https://git-scm.com/downloads) และ [Node.js 22 LTS](https://nodejs.org/en/download) ตามเวอร์ชันที่ทีมใช้ใน `.nvmrc` จากนั้นโคลนโปรเจกต์แล้วเปิดเทอร์มินัลในโฟลเดอร์นั้น
+ติดตั้ง [Git](https://git-scm.com/downloads) และ [Node.js 22 LTS รุ่น 22.18 ขึ้นไป](https://nodejs.org/en/download) ตามเวอร์ชันที่ทีมใช้ใน `.nvmrc` จากนั้นโคลนโปรเจกต์แล้วเปิดเทอร์มินัลในโฟลเดอร์นั้น
 
-<<<<<<< HEAD
-Google ใช้คู่ AUTH_GOOGLE_ID / AUTH_GOOGLE_SECRET หรือ MEPT_GOOGLE_ID / MEPT_GOOGLE_SECRET จากเทอร์มินัลหรือจาก .env ของหลังบ้าน สำหรับค่าทดสอบอื่นให้ตั้งในเทอร์มินัลหรือใช้ node --env-file=.env.auth lab/run.mjs ดูรายชื่อและความหมายใน [คู่มือบัญชี](lab/AUTH.md) ตัวเปิดจะใช้ Node, Prisma 6 และ MongoDB ที่มีอยู่ในเครื่อง ฐาน mongoDBTEST ของโหมด dev เก็บใต้ .lab-runtime/data/mongoDBTEST และไม่ใช้ DATABASE_URL ของระบบจริง หาก mongod อยู่ตำแหน่งอื่น ให้กำหนด MEPT_MONGOD เป็นพาธของไฟล์ที่มีอยู่
-=======
 ```sh
 git clone https://github.com/MEE-POONG/me-prompt-tec-dashboard.git
 cd me-prompt-tec-dashboard
@@ -18,7 +15,7 @@ npm run dev
 
 บน Windows PowerShell ใช้ `npm.cmd` แทน `npm` ได้หากเครื่องบล็อก `npm.ps1`
 
-เปิด [หน้าล็อกอิน](http://127.0.0.1:4338/) เมื่อตัวเปิดแสดง URL ในเทอร์มินัล การรันครั้งแรกต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด MongoDB 8.0.17 และ Prisma engine ฐาน `mongoDBTEST` ของแต่ละเครื่องเก็บใต้ `.lab-runtime/data/mongoDBTEST` หากมี `mongod` อยู่แล้ว ตั้ง `MEPT_MONGOD` เป็นพาธของไฟล์นั้นได้
+เปิด [หน้าล็อกอิน](http://127.0.0.1:4338/) เมื่อตัวเปิดแสดง URL ในเทอร์มินัล การรันครั้งแรกต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด MongoDB 8.0.17 และ Prisma engine แอปใช้ฐาน `mongoDBTEST` ในเครื่องและเก็บไว้ที่ `.lab-runtime/data/mongoDBTEST` หากมี `mongod` อยู่แล้ว ตั้ง `MEPT_MONGOD` เป็นพาธของไฟล์นั้นได้
 
 ### เข้าด้วยบัญชีทดสอบของตัวเอง
 
@@ -48,10 +45,10 @@ docker compose up --build
 4. เปิด Pull Request เข้า `master` ให้เพื่อนรีวิว GitHub Actions จะรันทดสอบบน Windows, macOS Intel และ Apple Silicon, Ubuntu x64 และ ARM64 พร้อมตรวจการเปิดแอปผ่าน Docker Compose
 
 ทีมแชร์โค้ดและชุดทดสอบผ่าน GitHub ส่วนบัญชีและข้อมูลทดสอบอยู่ในฐานข้อมูลของแต่ละเครื่อง
->>>>>>> codex/team-dev-setup
 
 ## ตรวจซ้ำ
 
 - `npm test` ตรวจ CRUD เดิมของ 20 โมเดล รวมถึงการสมัคร อนุมัติ Google จำลอง รหัสครั้งแรก และสิทธิ์จาก API
+- `npm run typecheck` ตรวจซอร์ส TypeScript ของเซิร์ฟเวอร์และหน้าเว็บ
 - GET /healthz ตรวจตัวแอป และ GET /readyz ตรวจการตอบสนองจาก MongoDB
 - [หลักฐานระยะออกแบบเดิม](lab/QA.md) ใช้ทบทวนฟอร์มข้อมูลระยะที่ 1 ซึ่งยังใช้บัญชีและบทบาทจำลอง

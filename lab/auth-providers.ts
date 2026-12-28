@@ -1,13 +1,11 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { parseEnv } from 'node:util'
+import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library'
+import { createTransport } from 'nodemailer'
 import { googleCallbackPath } from './auth.ts'
 
-const localRequire = createRequire(new URL('../../me-prompt-tec/package.json', import.meta.url))
-
 function googleProvider(clientId, clientSecret, origin) {
-  const { OAuth2Client, CodeChallengeMethod } = localRequire('google-auth-library')
   const client = new OAuth2Client({ clientId, clientSecret, redirectUri: origin + googleCallbackPath })
 
   return {
@@ -67,7 +65,6 @@ export function configuredAuth(env = process.env, { googleEnvFile } = {}) {
   let mail = null
   const allowed = new Set((env.MEPT_MAIL_TEST_TO || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean))
   if (allowed.size && env.MEPT_SMTP_HOST && env.MEPT_SMTP_USER && env.MEPT_SMTP_PASS) {
-    const { createTransport } = localRequire('nodemailer')
     const port = Number(env.MEPT_SMTP_PORT || 587)
     const transport = createTransport({
       host: env.MEPT_SMTP_HOST, port, secure: port === 465, requireTLS: port !== 465,

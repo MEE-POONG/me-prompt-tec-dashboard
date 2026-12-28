@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
+    "allowImportingTsExtensions": false,
+    "noEmit": false,
+    "noEmitOnError": true,
+    "rootDir": "lab/ui",
+    "outDir": "dist/ui"
+  },
+  "include": ["lab/ui/**/*.ts"]
+}
