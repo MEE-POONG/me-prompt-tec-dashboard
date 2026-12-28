@@ -1,0 +1,8 @@
+*
+!package.json
+!package-lock.json
+!lab/
+!lab/**
+!prisma/
+!prisma/**
+lab/evidence/

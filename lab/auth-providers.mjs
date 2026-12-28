@@ -1,7 +1,34 @@
-import { createRequire } from 'node:module'
-import { googleProvider } from '../../me-prompt-tec/apps/api/google.ts'
+import { createHash } from 'node:crypto'
+import { OAuth2Client } from 'google-auth-library'
+import { createTransport } from 'nodemailer'
 
-const localRequire = createRequire(new URL('../../me-prompt-tec/package.json', import.meta.url))
+function googleProvider(clientId, clientSecret, origin) {
+  const redirectUri = new URL('/api/admin/auth/google/callback', origin).href
+  const client = new OAuth2Client(clientId, clientSecret, redirectUri)
+  return {
+    start(state, nonce, verifier) {
+      return client.generateAuthUrl({
+        scope: ['openid', 'email'], state, nonce,
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge_method: 'S256',
+      })
+    },
+    async exchange(code, nonce, verifier) {
+      const { tokens } = await client.getToken({ code, codeVerifier: verifier })
+      if (!tokens.id_token) throw new Error('Google did not return an ID token')
+      const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: clientId })
+      const claims = ticket.getPayload()
+      if (!claims || claims.nonce !== nonce || claims.email_verified !== true || !claims.email || !claims.sub) {
+        throw new Error('Invalid Google identity')
+      }
+      return {
+        email: claims.email,
+        subject: claims.sub,
+        authoritative: claims.email.toLowerCase().endsWith('@gmail.com') || Boolean(claims.hd),
+      }
+    },
+  }
+}
 
 export function configuredAuth(env = process.env) {
   const google = env.MEPT_GOOGLE_ID && env.MEPT_GOOGLE_SECRET
@@ -10,7 +37,6 @@ export function configuredAuth(env = process.env) {
   let mail = null
   const allowed = new Set((env.MEPT_MAIL_TEST_TO || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean))
   if (allowed.size && env.MEPT_SMTP_HOST && env.MEPT_SMTP_USER && env.MEPT_SMTP_PASS) {
-    const { createTransport } = localRequire('nodemailer')
     const port = Number(env.MEPT_SMTP_PORT || 587)
     const transport = createTransport({
       host: env.MEPT_SMTP_HOST, port, secure: port === 465, requireTLS: port !== 465,

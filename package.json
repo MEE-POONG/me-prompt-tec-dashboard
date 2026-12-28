@@ -2,10 +2,18 @@
   "name": "mept-backoffice-lab",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "scripts": {
     "dev": "node lab/run.mjs",
     "test": "node --test --test-concurrency=1 lab/verify.mjs lab/verify-auth.mjs"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "google-auth-library": "^10.9.1",
+    "mongodb-memory-server-core": "^11.4.0",
+    "nodemailer": "^8.0.11",
+    "prisma": "^6.19.3"
   }
 }
-
-

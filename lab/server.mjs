@@ -115,7 +115,7 @@ const idKey = model => model.name === 'AdminSession' ? 'tokenHash' : model.ident
 const idValue = (model, id) => model.name === 'AdminSession' ? 'fixture:' + id : model.objectId ? id.toLowerCase() : id
 const idWhere = (model, id) => ({ [idKey(model)]: idValue(model, id) })
 
-export async function startApp(database, { port = 0, delay = 0, fixtureRoles = false, authOptions } = {}) {
+export async function startApp(database, { port = 0, host = '127.0.0.1', delay = 0, fixtureRoles = false, authOptions } = {}) {
   const { client } = database
   const auth = fixtureRoles ? null : await createAccountAuth(client, authOptions)
   const catalog = createCatalog(database.models, database.source).filter(model => fixtureRoles || model.group !== 'ผู้ใช้และสิทธิ์')
@@ -297,7 +297,7 @@ export async function startApp(database, { port = 0, delay = 0, fixtureRoles = f
       return send(500, { error: 'บันทึกหรืออ่านข้อมูลทดสอบไม่สำเร็จ' })
     }
   })
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve) })
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve) })
   return { url: 'http://127.0.0.1:' + server.address().port, stop: () => new Promise(resolve => server.close(resolve)) }
 }
 

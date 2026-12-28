@@ -1,0 +1,27 @@
+services:
+  dashboard:
+    build: .
+    init: true
+    environment:
+      MEPT_CONTAINER: "1"
+      MEPT_PORT: "4338"
+      MEPT_MONGOD: ""
+    ports:
+      - "127.0.0.1:4338:4338"
+    volumes:
+      - lab-runtime:/app/.lab-runtime
+      - type: bind
+        source: ./.env.auth
+        target: /app/.env.auth
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4338/readyz').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 120s
+
+volumes:
+  lab-runtime:
