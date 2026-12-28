@@ -1,0 +1,93 @@
+const modelInfo = {
+  CompanyProfile: ['ข้อมูลบริษัท', 'เว็บไซต์', 'ชื่อ คำแนะนำ โลโก้ และช่องทางติดต่อ', 'name', ['name', 'headline', 'contactEmail']],
+  WebsiteContent: ['เนื้อหาเว็บไซต์', 'เว็บไซต์', 'ข้อความไทยและอังกฤษ สื่อ และการตั้งค่าตัวอักษรตามคีย์', 'key', ['key', 'th', 'en']],
+  Person: ['บุคลากร', 'เว็บไซต์', 'ประวัติ รูป ตัวตนที่แสดงบนเว็บ และสถานะทีมงาน', 'displayName', ['displayName', 'title', 'slug']],
+  Project: ['ผลงาน', 'เว็บไซต์', 'โครงการ เนื้อหา ภาพปก และสถานะเผยแพร่', 'title', ['title', 'slug', 'publishedAt']],
+  ProjectImage: ['รูปผลงาน', 'เว็บไซต์', 'ไฟล์ภาพของผลงานหรือรหัสอ้างอิง Resource', 'id', ['id', 'projectId', 'resourceFileId']],
+  ProjectContributor: ['ผู้ร่วมโครงการ', 'เว็บไซต์', 'เชื่อมผลงานกับบุคลากรและระบุหน้าที่', 'role', ['projectId', 'personId', 'role']],
+  Partner: ['พันธมิตร', 'เว็บไซต์', 'รายชื่อ โลโก้ และเว็บไซต์ขององค์กรพันธมิตร', 'name', ['name', 'websiteUrl', 'publishedAt']],
+  Service: ['บริการ', 'เว็บไซต์', 'ข้อมูลบริการ ลิงก์ และไอคอนประกอบ', 'name', ['name', 'icon', 'publishedAt']],
+  NetworkNode: ['จุดในโครงข่าย', 'เว็บไซต์', 'องค์กรหรือระบบที่แสดงในแผนผังโครงข่าย', 'name', ['name', 'websiteUrl', 'publishedAt']],
+  NetworkEdge: ['เส้นเชื่อมโครงข่าย', 'เว็บไซต์', 'ความสัมพันธ์แบบมีทิศทางระหว่างสองจุด', 'label', ['sourceId', 'targetId', 'label']],
+  InternshipCohort: ['รุ่นฝึกงาน', 'ฝึกงาน', 'ชื่อรุ่น รายละเอียด และวันเริ่มกับวันสิ้นสุด', 'name', ['name', 'startsOn', 'endsOn']],
+  InternshipCohortMember: ['สมาชิกรุ่นฝึกงาน', 'ฝึกงาน', 'เชื่อมบุคลากรกับรุ่นฝึกงานและบทบาท', 'role', ['cohortId', 'personId', 'role']],
+  InternshipApplication: ['ใบสมัครฝึกงาน', 'ฝึกงาน', 'ข้อมูลผู้สมัคร รุ่นประกาศความเป็นส่วนตัว และสถานะพิจารณา', 'applicantName', ['applicantName', 'school', 'status']],
+  AiExpressSoftware: ['คลังซอฟต์แวร์', 'AI Express', 'รายการซอฟต์แวร์ รุ่น และผลตรวจพิจารณา', 'title', ['title', 'repo', 'status', 'published']],
+  AiExpressPrompt: ['คลังพรอมต์', 'AI Express', 'พรอมต์ ผลลัพธ์ และสถานะกลั่นกรอง', 'title', ['title', 'category', 'status']],
+  AiExpressSetting: ['ตั้งค่า AI Express', 'AI Express', 'คีย์ตั้งค่า ค่าที่เก็บ และลำดับ', 'key', ['key', 'value', 'sequence']],
+  AdminMember: ['บัญชีตัวอย่าง', 'ผู้ใช้และสิทธิ์', 'ข้อมูลจำลองสำหรับตรวจฟอร์มสมาชิกและการเลือกบทบาท', 'name', ['name', 'email', 'status']],
+  AdminRole: ['บทบาทตัวอย่าง', 'ผู้ใช้และสิทธิ์', 'แผนก ตำแหน่ง และสิทธิ์ที่จำลองไว้', 'position', ['position', 'department', 'rank']],
+  PasswordChallenge: ['คำขอรหัสผ่านตัวอย่าง', 'ผู้ใช้และสิทธิ์', 'ระเบียนจำลองสำหรับทดสอบวันหมดอายุและวัตถุประสงค์', 'email', ['email', 'purpose', 'expiresAt']],
+  AdminSession: ['เซสชันตัวอย่าง', 'ผู้ใช้และสิทธิ์', 'ระเบียนจำลองสำหรับทดสอบการอ้างสมาชิกและวันหมดอายุ', 'id', ['id', 'memberId', 'expiresAt']],
+}
+const labels = {
+  id: 'รหัสรายการ', key: 'คีย์ประจำรายการ', name: 'ชื่อ', slug: 'ชื่อย่อใน URL', headline: 'หัวเรื่อง', headlineAccent: 'คำเน้นในหัวเรื่อง',
+  summary: 'สรุปย่อ', description: 'รายละเอียด', logoUrl: 'URL โลโก้', logoData: 'ข้อมูลไฟล์โลโก้', logoAlt: 'คำอธิบายโลโก้',
+  contactEmail: 'อีเมลติดต่อ', contactPhone: 'เบอร์โทร', contactAddress: 'ที่อยู่', contactUrl: 'URL ติดต่อ', english: 'ข้อมูลภาษาอังกฤษ (JSON)',
+  th: 'ข้อความภาษาไทย', en: 'ข้อความภาษาอังกฤษ', filename: 'ชื่อไฟล์', mime: 'ชนิดไฟล์ (MIME)', data: 'ข้อมูลไฟล์',
+  typography: 'รูปแบบตัวอักษร (JSON)', displayName: 'ชื่อที่แสดง', title: 'ชื่อเรื่อง', biography: 'ประวัติ', photoUrl: 'URL รูปถ่าย',
+  photoAlt: 'คำอธิบายรูป', isStaff: 'เป็นทีมงาน', displayOrder: 'ลำดับแสดง', publishedAt: 'วันเผยแพร่', coverUrl: 'URL ภาพปก',
+  coverAlt: 'คำอธิบายภาพปก', contentBlocks: 'บล็อกเนื้อหา (JSON)', projectUrl: 'URL ผลงาน', featured: 'ผลงานเด่น',
+  projectId: 'ผลงาน', personId: 'บุคลากร', role: 'หน้าที่ (ไทย)', roleEn: 'หน้าที่ (อังกฤษ)', resourceFileId: 'รหัสไฟล์ Resource',
+  startsOn: 'วันเริ่ม', endsOn: 'วันสิ้นสุด', cohortId: 'รุ่นฝึกงาน', websiteUrl: 'URL เว็บไซต์', icon: 'ไอคอน',
+  sourceId: 'จุดต้นทาง', targetId: 'จุดปลายทาง', label: 'ป้ายกำกับ (ไทย)', labelEn: 'ป้ายกำกับ (อังกฤษ)',
+  applicantName: 'ชื่อผู้สมัคร', email: 'อีเมล', school: 'สถาบัน', interestArea: 'ด้านที่สนใจ', portfolioUrl: 'URL แฟ้มผลงาน',
+  privacyNoticeVersion: 'รุ่นประกาศความเป็นส่วนตัว', status: 'สถานะ', submittedAt: 'วันที่ส่ง', statusChangedAt: 'วันเปลี่ยนสถานะ',
+  department: 'แผนก', position: 'ตำแหน่ง', rank: 'ลำดับตำแหน่ง', grants: 'สิทธิ์รายหมวด (JSON)', subject: 'รหัสผู้ใช้จำลอง',
+  roleId: 'บทบาท', sortOrder: 'ลำดับในแผนก', memberId: 'บัญชีตัวอย่าง', expiresAt: 'วันหมดอายุ', purpose: 'วัตถุประสงค์',
+  sequence: 'ลำดับ', value: 'ค่า', repo: 'คลังโค้ด', sourceUrl: 'URL ต้นทาง', version: 'รุ่น', detail: 'รายละเอียด',
+  note: 'บันทึก', published: 'เผยแพร่', report: 'รายงาน (JSON)', history: 'ประวัติ (JSON)', reviewSha: 'รหัส commit ที่ตรวจ',
+  reviewedAt: 'วันที่ตรวจ', category: 'หมวด', author: 'ผู้เขียน', prompt: 'พรอมต์', result: 'ผลลัพธ์', resultUrl: 'URL ผลลัพธ์',
+  imageAlt: 'คำอธิบายภาพ', image: 'ข้อมูลภาพ', donation: 'ข้อมูลสนับสนุน (JSON)', reviewNote: 'บันทึกการพิจารณา',
+}
+const managed = new Set(['updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'tokenHash', 'passwordHash', 'root', 'statusChangedAt'])
+const enumValues = {
+  ApplicationStatus: ['received', 'reviewing', 'accepted', 'closed'],
+  ServiceIcon: ['web', 'systems', 'integration', 'support'],
+  AiExpressSoftwareStatus: ['pending', 'reviewing', 'reviewed', 'risk'],
+  AiExpressPromptStatus: ['pending', 'approved', 'rejected'],
+}
+
+export const statuses = {
+  received: 'ได้รับแล้ว', reviewing: 'กำลังตรวจ', accepted: 'รับแล้ว', closed: 'ปิดแล้ว',
+  pending: 'รอพิจารณา', approved: 'อนุมัติ', suspended: 'ระงับ', reviewed: 'ตรวจแล้ว', risk: 'มีความเสี่ยง', rejected: 'ไม่อนุมัติ',
+  web: 'เว็บ', systems: 'ระบบ', integration: 'เชื่อมต่อระบบ', support: 'สนับสนุน', invite: 'เชิญบัญชี', reset: 'รีเซ็ตรหัสผ่าน',
+}
+
+export function createCatalog(models, source) {
+  const modelMap = new Map(models.map(model => [model.name, model]))
+  if (modelMap.size !== Object.keys(modelInfo).length) throw new Error('จำนวนโมเดลไม่ตรงกับรายการออกแบบ')
+  return Object.entries(modelInfo).map(([name, info]) => {
+    const model = modelMap.get(name)
+    const [label, group, description, title, columns] = info
+    const table = source.match(new RegExp('model ' + name + ' \\{([\\s\\S]*?)\\n\\}'))[1]
+    const links = Object.fromEntries(model.fields.filter(field => field.relationFromFields?.length)
+      .map(field => [field.relationFromFields[0], field.type]))
+    if (name === 'AdminMember') links.roleId = 'AdminRole'
+    if (name === 'AdminSession' || name === 'PasswordChallenge') links.memberId = 'AdminMember'
+    const id = model.fields.find(field => field.isId)
+    const fields = model.fields.filter(field => field.kind !== 'object' && !managed.has(field.name))
+      .map(field => {
+        const line = table.split('\n').find(line => line.trim().split(/\s+/)[0] === field.name)
+        let choices = enumValues[field.type]
+        if (name === 'AdminMember' && field.name === 'status') choices = ['pending', 'approved', 'suspended']
+        if (name === 'PasswordChallenge' && field.name === 'purpose') choices = ['invite', 'reset']
+        if (!labels[field.name]) throw new Error('ขาดคำอธิบายช่อง ' + name + '.' + field.name)
+        return {
+          name: field.name, label: name === 'Person' && field.name === 'title' ? 'ตำแหน่ง' : labels[field.name],
+          type: field.type, allowEmpty: field.name === 'reviewNote', required: field.isRequired && !field.hasDefaultValue, nullable: !field.isRequired,
+          id: field.isId, generated: field.isId && field.hasDefaultValue, objectId: line.includes('@db.ObjectId'),
+          relation: links[field.name], choices, url: /Url$/.test(field.name), email: /email$/i.test(field.name),
+          default: field.name === 'reviewNote' ? '' : field.hasDefaultValue && typeof field.default !== 'object' ? field.default : undefined,
+        }
+      })
+    return {
+      name, label, group, description, title, columns, fields, collection: model.dbName, identifier: id.name,
+      objectId: !!fields.find(field => field.id)?.objectId,
+      unique: model.uniqueFields, safeSelect: Object.fromEntries(model.fields
+        .filter(field => field.kind !== 'object' && !['passwordHash', 'tokenHash'].includes(field.name))
+        .map(field => [field.name, true])),
+    }
+  })
+}
+

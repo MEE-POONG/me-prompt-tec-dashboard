@@ -1,0 +1,41 @@
+import { createRequire } from 'node:module'
+import { googleProvider } from '../../me-prompt-tec/apps/api/google.ts'
+
+const localRequire = createRequire(new URL('../../me-prompt-tec/package.json', import.meta.url))
+
+export function configuredAuth(env = process.env) {
+  const google = env.MEPT_GOOGLE_ID && env.MEPT_GOOGLE_SECRET
+    ? origin => googleProvider(env.MEPT_GOOGLE_ID, env.MEPT_GOOGLE_SECRET, origin)
+    : null
+  let mail = null
+  const allowed = new Set((env.MEPT_MAIL_TEST_TO || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean))
+  if (allowed.size && env.MEPT_SMTP_HOST && env.MEPT_SMTP_USER && env.MEPT_SMTP_PASS) {
+    const { createTransport } = localRequire('nodemailer')
+    const port = Number(env.MEPT_SMTP_PORT || 587)
+    const transport = createTransport({
+      host: env.MEPT_SMTP_HOST, port, secure: port === 465, requireTLS: port !== 465,
+      auth: { user: env.MEPT_SMTP_USER, pass: env.MEPT_SMTP_PASS },
+      connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 20000,
+    })
+    mail = {
+      canSend: email => allowed.has(email),
+      async send({ email, password, origin }) {
+        const delivery = await transport.sendMail({
+          from: { name: 'ME PROMPT TEC', address: env.MEPT_SMTP_FROM || env.MEPT_SMTP_USER },
+          to: email,
+          subject: 'ME PROMPT TEC · คำขอเข้าหลังบ้านได้รับอนุมัติ',
+          text: [
+            'คำขอเข้าหลังบ้านของคุณได้รับอนุมัติแล้ว',
+            'เข้าสู่ระบบด้วยอีเมลนี้และรหัสผ่านชั่วคราวด้านล่าง',
+            password,
+            'รหัสมีอายุ 24 ชั่วโมง กรุณาตั้งรหัสผ่านใหม่และกรอกชื่อ–นามสกุลเมื่อเข้าครั้งแรก',
+            origin,
+          ].join('\n\n'),
+          disableFileAccess: true, disableUrlAccess: true,
+        })
+        if (!delivery.accepted.includes(email)) throw new Error('Recipient not accepted')
+      },
+    }
+  }
+  return { ownerEmail: env.ADMIN_EMAIL, ownerTemporaryPassword: env.MEPT_OWNER_TEMP_PASSWORD, google, mail }
+}

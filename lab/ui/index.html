@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ME PROMPT TEC · หลังบ้านทดสอบ</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="account-mode">
+  <a class="skip" href="#main">ข้ามไปเนื้อหา</a>
+  <header class="shell-top">
+    <button id="menu" type="button" aria-controls="sidebar" aria-expanded="false">☰ เมนู</button>
+    <a class="brand" href="#overview"><span aria-hidden="true">M</span> <strong>ME PROMPT TEC</strong></a>
+    <span class="environment"><i></i> สภาพแวดล้อมทดสอบ</span>
+    <div class="header-account"><span id="signed-in-name"></span><button id="signout" type="button">ออกจากระบบ</button></div>
+  </header>
+  <div class="layout">
+    <aside id="sidebar"><nav id="nav" aria-label="เมนูหลังบ้าน"></nav><div class="aside-note"><span>ฐานข้อมูล</span><strong>mongoDBTEST</strong></div></aside>
+    <main id="main" tabindex="-1" aria-busy="true"></main>
+  </div>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header><div><p id="dialog-meta"></p><h2 id="dialog-title"></h2></div><button class="x" type="button" aria-label="ปิด">×</button></header>
+    <div id="dialog-body"></div>
+  </dialog>
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>
+

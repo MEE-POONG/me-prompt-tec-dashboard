@@ -1,0 +1,33 @@
+/// บัญชีหลังบ้านที่ใช้เข้าสู่ระบบจริงในต้นแบบ แยกจากฟอร์ม CRUD จำลองของข้อมูลเดิม
+model BackofficeAccount {
+  email              String   @id @map("_id")
+  googleSub          String   @unique
+  role               String   @default("viewer")
+  status             String   @default("pending")
+  firstName          String   @default("")
+  lastName           String   @default("")
+  passwordHash       String?
+  onboardingRequired Boolean  @default(true)
+  temporaryUntil     DateTime?
+  revision           Int      @default(0)
+  requestedAt        DateTime @default(now())
+  approvalMail       String   @default("none")
+  mailLease          String   @default("")
+  mailClaimedAt      DateTime?
+
+  @@index([status, requestedAt])
+  @@map("rebuild_backoffice_accounts")
+}
+
+/// เซสชันที่เพิกถอนได้ เก็บเฉพาะค่าแฮชของรหัสเซสชันและสิทธิ์ตามรุ่นของบัญชี
+model BackofficeAccessSession {
+  digest          String   @id @map("_id")
+  email           String
+  accountRevision Int
+  expiresAt       DateTime
+
+  @@index([email])
+  @@index([expiresAt])
+  @@map("rebuild_backoffice_sessions")
+}
+

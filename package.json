@@ -1,0 +1,11 @@
+{
+  "name": "mept-backoffice-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node lab/run.mjs",
+    "test": "node --test --test-concurrency=1 lab/verify.mjs lab/verify-auth.mjs"
+  }
+}
+
+

@@ -1,0 +1,372 @@
+// MEPT-REBUILD v1 · ขั้นที่ 1 · ร่างอธิบายจาก schema เดิม
+// ใช้ Prisma 6 / MongoDB · ไม่มีการเปลี่ยน collection, field หรือ index ในร่างนี้
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+enum ApplicationStatus {
+  received
+  reviewing
+  accepted
+  closed
+}
+
+/// โปรไฟล์บริษัท ข้อความประชาสัมพันธ์ โลโก้ และช่องทางติดต่อของเว็บไซต์
+model CompanyProfile {
+  id             String   @id @map("_id")
+  name           String
+  headline       String   @default("")
+  headlineAccent String   @default("")
+  summary        String
+  description    String   @default("")
+  logoUrl        String?
+  logoData       Bytes?
+  logoAlt        String   @default("")
+  contactEmail   String   @default("")
+  contactPhone   String   @default("")
+  contactAddress String   @default("")
+  contactUrl     String?
+  english        Json?
+  updatedAt      DateTime @updatedAt
+
+  @@map("company_profiles")
+}
+
+/// เนื้อหาเว็บไซต์ตามคีย์ทั้งสองภาษา ข้อมูลสื่อ และการตั้งค่าตัวอักษร
+model WebsiteContent {
+  key         String @id @map("_id")
+  th          String?
+  en          String?
+  filename    String?
+  mime        String?
+  data        Bytes?
+  typography Json?
+
+  @@map("website_content")
+}
+
+/// บุคลากร ประวัติ รูป และข้อมูลที่ใช้เชื่อมผลงานกับรุ่นฝึกงาน
+model Person {
+  relationRevision Int @default(0)
+  id           String                  @id @default(auto()) @map("_id") @db.ObjectId
+  slug         String                  @unique
+  displayName  String
+  title        String                  @default("")
+  biography    String                  @default("")
+  photoUrl     String?
+  photoAlt     String                  @default("")
+  isStaff      Boolean                 @default(false)
+  displayOrder Int                     @default(0)
+  publishedAt  DateTime?
+  updatedAt    DateTime                @updatedAt
+  english      Json?
+  projects     ProjectContributor[]
+  cohorts      InternshipCohortMember[]
+
+  @@index([isStaff, publishedAt, displayOrder])
+  @@map("people")
+}
+
+/// ผลงานบริษัท เนื้อหา ภาพปก รายละเอียดการเผยแพร่ และรายการเด่น
+model Project {
+  id           String               @id @default(auto()) @map("_id") @db.ObjectId
+  slug         String               @unique
+  title        String
+  summary      String               @default("")
+  description  String               @default("")
+  coverUrl     String?
+  contentBlocks Json?
+  images       ProjectImage[]
+  coverAlt     String               @default("")
+  projectUrl   String?
+  featured     Boolean              @default(false)
+  displayOrder Int                  @default(0)
+  publishedAt  DateTime?
+  updatedAt    DateTime             @updatedAt
+  english      Json?
+  contributors ProjectContributor[]
+
+  @@index([publishedAt, displayOrder])
+  @@index([featured, publishedAt])
+  @@map("projects")
+}
+
+/// ภาพที่อยู่ใต้ผลงาน โดยอ้างรหัสไฟล์ Resource หรือรองรับข้อมูลไบนารีเดิม
+model ProjectImage {
+  id        String  @id @map("_id")
+  projectId String  @db.ObjectId
+  data      Bytes?
+  resourceFileId String?
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("project_images")
+}
+
+/// เชื่อมบุคลากรกับผลงาน พร้อมหน้าที่ไทยและอังกฤษและลำดับ
+model ProjectContributor {
+  id           String  @id @default(auto()) @map("_id") @db.ObjectId
+  projectId    String  @db.ObjectId
+  personId     String  @db.ObjectId
+  role         String  @default("")
+  roleEn       String  @default("")
+  displayOrder Int     @default(0)
+  project      Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  person       Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, personId])
+  @@index([personId])
+  @@map("project_contributors")
+}
+
+/// รุ่นฝึกงานและวันเริ่มหรือสิ้นสุด ใช้จัดกลุ่มประวัติการฝึกงาน
+model InternshipCohort {
+  id          String                   @id @default(auto()) @map("_id") @db.ObjectId
+  slug        String                   @unique
+  name        String
+  description String                   @default("")
+  startsOn    DateTime
+  endsOn      DateTime?
+  publishedAt DateTime?
+  updatedAt   DateTime                 @updatedAt
+  english     Json?
+  members     InternshipCohortMember[]
+
+  @@index([startsOn, publishedAt])
+  @@map("internship_cohorts")
+}
+
+/// เชื่อมสมาชิกหนึ่งคนกับรุ่นฝึกงานหนึ่งรุ่น พร้อมบทบาทและลำดับ
+model InternshipCohortMember {
+  id           String           @id @default(auto()) @map("_id") @db.ObjectId
+  cohortId     String           @db.ObjectId
+  personId     String           @db.ObjectId
+  role         String           @default("")
+  roleEn       String           @default("")
+  displayOrder Int              @default(0)
+  cohort       InternshipCohort @relation(fields: [cohortId], references: [id], onDelete: Cascade)
+  person       Person           @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([cohortId, personId])
+  @@index([personId])
+  @@map("internship_cohort_members")
+}
+
+/// รายชื่อพันธมิตร โลโก้ และเว็บไซต์สำหรับหน้าบริษัท
+model Partner {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  name         String
+  logoUrl      String?
+  logoAlt      String    @default("")
+  websiteUrl   String?
+  description  String    @default("")
+  displayOrder Int       @default(0)
+  publishedAt  DateTime?
+  updatedAt    DateTime  @updatedAt
+  english      Json?
+
+  @@index([publishedAt, displayOrder])
+  @@map("partners")
+}
+
+enum ServiceIcon {
+  web
+  systems
+  integration
+  support
+}
+
+/// ข้อมูลบริการที่แสดงบนเว็บไซต์ พร้อมไอคอนและสถานะเผยแพร่
+model Service {
+  id           String      @id @default(auto()) @map("_id") @db.ObjectId
+  name         String
+  description  String      @default("")
+  icon         ServiceIcon @default(web)
+  websiteUrl   String?
+  displayOrder Int         @default(0)
+  publishedAt  DateTime?
+  updatedAt    DateTime    @updatedAt
+  english      Json?
+
+  @@index([publishedAt, displayOrder])
+  @@map("services")
+}
+
+/// จุดในแผนผังระบบและองค์กร ใช้เป็นต้นทางหรือปลายทางของความสัมพันธ์
+model NetworkNode {
+  relationRevision Int @default(0)
+  id           String        @id @default(auto()) @map("_id") @db.ObjectId
+  name         String
+  description  String        @default("")
+  websiteUrl   String?
+  displayOrder Int           @default(0)
+  publishedAt  DateTime?
+  updatedAt    DateTime      @updatedAt
+  english      Json?
+  outgoing     NetworkEdge[] @relation("Outgoing")
+  incoming     NetworkEdge[] @relation("Incoming")
+
+  @@index([publishedAt, displayOrder])
+  @@map("network_nodes")
+}
+
+/// คู่ความสัมพันธ์แบบมีทิศทางระหว่าง NetworkNode สองจุด
+model NetworkEdge {
+  id       String      @id @default(auto()) @map("_id") @db.ObjectId
+  sourceId String      @db.ObjectId
+  targetId String      @db.ObjectId
+  label    String      @default("")
+  labelEn  String      @default("")
+  source   NetworkNode @relation("Outgoing", fields: [sourceId], references: [id], onDelete: Cascade)
+  target   NetworkNode @relation("Incoming", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, targetId])
+  @@index([targetId])
+  @@map("network_edges")
+}
+
+/// ใบสมัครฝึกงาน ประกาศความเป็นส่วนตัวที่ใช้ และสถานะการพิจารณา
+model InternshipApplication {
+  id                   String            @id @default(auto()) @map("_id") @db.ObjectId
+  applicantName        String
+  email                String
+  school               String
+  interestArea         String
+  portfolioUrl         String?
+  privacyNoticeVersion String
+  status               ApplicationStatus @default(received)
+  submittedAt          DateTime          @default(now())
+  statusChangedAt      DateTime          @default(now())
+
+  @@index([status, submittedAt(sort: Desc)])
+  @@index([submittedAt(sort: Desc)])
+  @@map("internship_applications")
+}
+
+/// แผนก ตำแหน่ง ลำดับ และสิทธิ์ที่ใช้ควบคุมงานของสมาชิก
+model AdminRole {
+  id         String @id @map("_id")
+  department String
+  position   String
+  rank       Int @default(3)
+  grants     Json
+  revision   Int @default(0)
+
+  @@unique([department, position])
+  @@map("admin_roles")
+}
+
+/// บัญชีหลังบ้าน สถานะการอนุมัติ ตัวอ้างอิงบทบาท และข้อมูลรับรองฝั่งเซิร์ฟเวอร์
+model AdminMember {
+  id      String @id @map("_id")
+  email   String @unique
+  subject String @unique
+  name    String @default("")
+  status  String @default("pending")
+  roleId  String?
+  sortOrder Int?
+  root    Boolean @default(false)
+  passwordHash String?
+  sessionRevision Int @default(0)
+
+  @@index([roleId])
+  @@map("admin_members")
+}
+
+/// คำขอเชิญหรือรีเซ็ตรหัสผ่านพร้อมวันหมดอายุ ใช้ผ่านเส้นทางยืนยันฝั่งเซิร์ฟเวอร์
+model PasswordChallenge {
+  email     String @id @map("_id")
+  tokenHash String @unique
+  memberId  String?
+  purpose   String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("admin_password_challenges")
+}
+
+/// ระเบียนเซสชันและวันหมดอายุ ใช้ตรวจหรือเพิกถอนเซสชันฝั่งเซิร์ฟเวอร์
+model AdminSession {
+  tokenHash String   @id @map("_id")
+  expiresAt DateTime
+  memberId  String?
+
+  @@index([expiresAt])
+  @@map("admin_sessions")
+}
+
+enum AiExpressSoftwareStatus {
+  pending
+  reviewing
+  reviewed
+  risk
+}
+
+/// ทะเบียนซอฟต์แวร์ ลิงก์ รุ่น ประวัติผลตรวจ และสถานะเผยแพร่
+model AiExpressSoftware {
+  id          String                  @id @default(uuid()) @map("_id")
+  sequence    Int
+  revision    String                  @default(uuid())
+  title       String
+  repo        String
+  sourceUrl   String?
+  version     String                  @default("")
+  detail      String                  @default("")
+  note        String                  @default("")
+  email       String                  @default("")
+  status      AiExpressSoftwareStatus @default(pending)
+  published   Boolean                 @default(false)
+  report      Json?
+  history     Json?
+  reviewSha   String?
+  reviewedAt  DateTime?
+  submittedAt DateTime?
+
+  @@index([published, sequence])
+  @@index([sequence])
+  @@map("ai_express_software")
+}
+
+/// ค่าตั้งและลำดับภายใน AI Express ตามคีย์
+model AiExpressSetting {
+  key      String  @id @map("_id")
+  sequence Int     @default(0)
+  value    String?
+
+  @@map("ai_express_settings")
+}
+
+enum AiExpressPromptStatus {
+  pending
+  approved
+  rejected
+}
+
+/// พรอมต์และผลลัพธ์จากผู้ส่ง มีข้อมูลประกอบและสถานะการตรวจ
+model AiExpressPrompt {
+  id          String                @id @default(uuid()) @map("_id")
+  revision    String
+  title       String
+  category    String
+  author      String
+  email       String
+  prompt      String
+  result      String
+  resultUrl   String?
+  imageAlt    String?
+  image       Bytes?
+  donation    Json?
+  status      AiExpressPromptStatus
+  reviewNote  String
+  submittedAt DateTime?
+  reviewedAt  DateTime?
+
+  @@index([status, submittedAt])
+  @@map("ai_express_prompts")
+}
