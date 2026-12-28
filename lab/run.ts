@@ -1,6 +1,6 @@
-import { startDatabase } from './database.mjs'
-import { startApp } from './server.mjs'
-import { configuredAuth } from './auth-providers.mjs'
+import { startDatabase } from './database.ts'
+import { startApp } from './server.ts'
+import { configuredAuth } from './auth-providers.ts'
 
 const authOptions = configuredAuth(process.env, { googleEnvFile: new URL('../.env', import.meta.url) })
 const db = await startDatabase({ persistent: true })

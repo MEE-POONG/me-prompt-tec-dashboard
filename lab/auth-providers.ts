@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { parseEnv } from 'node:util'
-import { googleCallbackPath } from './auth.mjs'
+import { googleCallbackPath } from './auth.ts'
 
 const localRequire = createRequire(new URL('../../me-prompt-tec/package.json', import.meta.url))
 

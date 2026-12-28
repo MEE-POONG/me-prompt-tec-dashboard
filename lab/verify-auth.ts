@@ -3,9 +3,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { startDatabase } from './database.mjs'
-import { startApp } from './server.mjs'
-import { configuredAuth } from './auth-providers.mjs'
+import { startDatabase } from './database.ts'
+import { startApp } from './server.ts'
+import { configuredAuth } from './auth-providers.ts'
 
 test('Google URL uses the exact local callback, PKCE and OpenID scope', () => {
   const origin = 'http://127.0.0.1:4338'

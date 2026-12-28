@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import { createCatalog } from './catalog.mjs'
-import { createAccountAuth } from './auth.mjs'
+import { createCatalog } from './catalog.ts'
+import { createAccountAuth } from './auth.ts'
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],

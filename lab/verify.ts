@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { startDatabase } from './database.mjs'
-import { startApp } from './server.mjs'
+import { startDatabase } from './database.ts'
+import { startApp } from './server.ts'
 
 const clock = '2027-01-10T08:30:00.000Z'
 const later = '2027-01-11T09:30:00.000Z'

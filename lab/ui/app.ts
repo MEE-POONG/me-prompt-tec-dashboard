@@ -1,4 +1,4 @@
-import { renderAccount, renderRequests, roleName, showAccountLoading } from './account-ui.mjs'
+import { renderAccount, renderRequests, roleName, showAccountLoading } from './account-ui.js'
 const $ = selector => document.querySelector(selector)
 const main = $('#main')
 const nav = $('#nav')
