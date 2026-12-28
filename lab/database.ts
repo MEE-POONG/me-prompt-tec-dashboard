@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { MongoMemoryReplSet } from 'mongodb-memory-server-core'
+import type { GeneratedClient } from './database-types.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const localRequire = createRequire(import.meta.url)
@@ -20,7 +21,7 @@ export async function startDatabase({ persistent = false } = {}) {
   await mkdir(runtime, { recursive: true })
   const work = await mkdtemp(join(runtime, 'run-'))
   const dbPath = persistent ? join(runtime, 'data', 'mongoDBTEST') : undefined
-  let repl
+  let repl: MongoMemoryReplSet | undefined
   const dispose = async () => {
     try { if (repl) await repl.stop({ doCleanup: true }) }
     finally { await rm(work, { recursive: true, force: true, maxRetries: 2, retryDelay: 150 }) }
@@ -41,11 +42,11 @@ export async function startDatabase({ persistent = false } = {}) {
     // Windows locks loaded DLLs until Node exits. Reuse Prisma's installed engine outside the temporary client.
     if (windowsEngine && existsSync(windowsEngine)) process.env.PRISMA_QUERY_ENGINE_LIBRARY ||= windowsEngine
     const env = { ...process.env, DATABASE_URL: url, PRISMA_GENERATE_SKIP_AUTOINSTALL: '1', CHECKPOINT_DISABLE: '1' }
-    const prisma = (...args) => exec(process.execPath, [cli, ...args, '--schema', join(work, 'schema.prisma')], { cwd: work, env })
+    const prisma = (...args: string[]) => exec(process.execPath, [cli, ...args, '--schema', join(work, 'schema.prisma')], { cwd: work, env })
     await prisma('generate')
     await prisma('db', 'push', '--skip-generate')
     if (windowsEngine) process.env.PRISMA_QUERY_ENGINE_LIBRARY ||= windowsEngine
-    const { PrismaClient, Prisma } = createRequire(join(work, 'schema.prisma'))('./client')
+    const { PrismaClient, Prisma } = createRequire(join(work, 'schema.prisma'))('./client') as GeneratedClient
     const client = new PrismaClient({ datasources: { db: { url } } })
     await client.$connect()
     return {
@@ -58,6 +59,7 @@ export async function startDatabase({ persistent = false } = {}) {
   }
 }
 
+export type Database = Awaited<ReturnType<typeof startDatabase>>
 export const workspace = root
 
 

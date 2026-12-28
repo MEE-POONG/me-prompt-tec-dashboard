@@ -6,23 +6,26 @@ import { test } from 'node:test'
 import { startDatabase } from './database.ts'
 import { startApp } from './server.ts'
 import { configuredAuth } from './auth-providers.ts'
+import type { AuthOptions } from './auth.ts'
+import type { RecordData } from './ui/contracts.ts'
 
 test('Google URL uses the exact local callback, PKCE and OpenID scope', () => {
   const origin = 'http://127.0.0.1:4338'
   const config = configuredAuth({ MEPT_GOOGLE_ID: 'test-client', MEPT_GOOGLE_SECRET: 'test-secret' })
+  assert.ok(config.google)
   const url = new URL(config.google(origin).start('test-state', 'test-nonce', 'test-verifier'))
   assert.equal(url.hostname, 'accounts.google.com')
   assert.equal(url.searchParams.get('redirect_uri'), origin + '/api/auth/google/callback')
   assert.equal(url.searchParams.get('state'), 'test-state')
   assert.equal(url.searchParams.get('nonce'), 'test-nonce')
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
-  assert.ok(url.searchParams.get('scope').split(' ').includes('openid'))
+  assert.ok((url.searchParams.get('scope') ?? '').split(' ').includes('openid'))
 })
 
 test('Google credentials support the existing AUTH names and prefer a complete pair', () => {
   const origin = 'http://127.0.0.1:4338'
   const auth = { AUTH_GOOGLE_ID: 'existing-client', AUTH_GOOGLE_SECRET: 'existing-secret' }
-  const clientId = env => new URL(configuredAuth(env).google(origin).start('state', 'nonce', 'verifier'))
+  const clientId = (env: NodeJS.ProcessEnv) => new URL(configuredAuth(env).google!(origin).start('state', 'nonce', 'verifier'))
     .searchParams.get('client_id')
 
   assert.equal(clientId(auth), 'existing-client')
@@ -40,7 +43,10 @@ test('local .env supplies Google credentials without importing unrelated setting
   assert.equal(configuredAuth({}, { googleEnvFile }).google, null)
   await writeFile(googleEnvFile, 'AUTH_GOOGLE_ID="file-client"\nAUTH_GOOGLE_SECRET=file-secret\nADMIN_EMAIL=file@example.test\n')
   const config = configuredAuth({}, { googleEnvFile })
-  const clientId = provider => new URL(provider(origin).start('state', 'nonce', 'verifier')).searchParams.get('client_id')
+  const clientId = (provider: AuthOptions['google']) => {
+    assert.ok(provider)
+    return new URL(provider(origin).start('state', 'nonce', 'verifier')).searchParams.get('client_id')
+  }
   assert.equal(clientId(config.google), 'file-client')
   assert.equal(config.ownerEmail, undefined)
   assert.equal(clientId(configuredAuth({ AUTH_GOOGLE_ID: 'shell-client', AUTH_GOOGLE_SECRET: 'shell-secret' }, { googleEnvFile }).google), 'shell-client')
@@ -50,7 +56,7 @@ test('local .env supplies Google credentials without importing unrelated setting
 
 test('account lifecycle uses MongoDB and blocks data until first-time setup completes', async t => {
   const database = await startDatabase()
-  let app
+  let app: Awaited<ReturnType<typeof startApp>> | undefined
   t.after(async () => { try { if (app) await app.stop() } finally { await database.stop() } })
   const owner = 'owner@example.test'
   const applicant = 'member@example.test'
@@ -60,11 +66,11 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
   const blockedMail = 'blocked@example.test'
   const password = 'Example-test-long-password'
   const ownerTemp = 'Example-bootstrap-password'
-  const deliveries = new Map()
+  const deliveries = new Map<string, string>()
   let rejects = true
-  let inFlight
-  let release
-  let observeSend
+  let inFlight: Promise<void> | undefined
+  let release!: () => void
+  let observeSend!: () => void
   const codes = new Map([
     ['owner', { email: owner, subject: 'owner-1', authoritative: true }],
     ['owner-other-sub', { email: owner, subject: 'owner-2', authoritative: true }],
@@ -72,7 +78,7 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     ['third-party', { email: googleApplicant, subject: 'member-1', authoritative: false }],
     ['outsider', { email: 'outside@example.test', subject: 'none-1', authoritative: true }],
   ])
-  app = await startApp(database, { authOptions: {
+  const server = app = await startApp(database, { authOptions: {
     ownerEmail: owner, ownerTemporaryPassword: ownerTemp,
     mail: {
       canSend: email => email.endsWith('@example.test') && email !== blockedMail,
@@ -83,7 +89,7 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
       },
     },
     google(origin) {
-      const provider = configuredAuth({ AUTH_GOOGLE_ID: 'test-client', AUTH_GOOGLE_SECRET: 'test-secret' }).google(origin)
+      const provider = configuredAuth({ AUTH_GOOGLE_ID: 'test-client', AUTH_GOOGLE_SECRET: 'test-secret' }).google!(origin)
       return {
         start(state, nonce, verifier) {
           assert.match(nonce, /^[\w-]{43}$/)
@@ -91,17 +97,18 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
           return provider.start(state, nonce, verifier)
         },
         async exchange(code) {
-          if (!codes.has(code)) throw Error('simulated invalid token')
-          return codes.get(code)
+          const identity = codes.get(code)
+          if (!identity) throw Error('simulated invalid token')
+          return identity
         },
       }
     },
   } })
 
   function client() {
-    const jar = new Map()
-    async function call(path, method = 'GET', data, expected = 200, headers = {}) {
-      const response = await fetch(app.url + path, { redirect: 'manual', method, headers: {
+    const jar = new Map<string, string>()
+    async function call(path: string, method = 'GET', data?: unknown, expected = 200, headers: Record<string, string> = {}) {
+      const response = await fetch(server.url + path, { redirect: 'manual', method, headers: {
         Cookie: [...jar].map(([k, v]) => k + '=' + v).join('; '),
         ...(method !== 'GET' && { 'Content-Type': 'application/json', 'X-MEPT-Lab': '1' }), ...headers,
       }, body: data === undefined ? undefined : JSON.stringify(data) })
@@ -116,18 +123,20 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     }
     return { call, jar }
   }
-  async function callback(browser, ticket, code) {
+  async function callback(browser: ReturnType<typeof client>, ticket: string, code: string) {
     return browser.call('/api/auth/google/callback?code=' + code + '&state=' + ticket, 'GET', undefined, 303)
   }
-  async function begin(browser) {
+  async function begin(browser: ReturnType<typeof client>) {
     const url = new URL(await browser.call('/api/admin/auth/google', 'GET', undefined, 302))
     assert.equal(url.hostname, 'accounts.google.com')
-    assert.equal(url.searchParams.get('redirect_uri'), app.url + '/api/auth/google/callback')
-    return url.searchParams.get('state')
+    assert.equal(url.searchParams.get('redirect_uri'), server.url + '/api/auth/google/callback')
+    const state = url.searchParams.get('state')
+    assert.ok(state)
+    return state
   }
-  async function google(browser, code) { return callback(browser, await begin(browser), code) }
-  const signup = (browser, email) => browser.call('/api/account/request', 'POST', { email }, 202)
-  const onboard = (browser, firstName = 'ทีม', lastName = 'ทดสอบ') => browser.call('/api/account/setup', 'POST', { firstName, lastName, password })
+  async function google(browser: ReturnType<typeof client>, code: string) { return callback(browser, await begin(browser), code) }
+  const signup = (browser: ReturnType<typeof client>, email: string) => browser.call('/api/account/request', 'POST', { email }, 202)
+  const onboard = (browser: ReturnType<typeof client>, firstName = 'ทีม', lastName = 'ทดสอบ') => browser.call('/api/account/setup', 'POST', { firstName, lastName, password })
   const admin = client()
   const pending = client()
   const emailMember = client()
@@ -163,29 +172,29 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     await admin.call('/api/records/AdminSession', 'GET', undefined, 404)
   })
   await t.test('approval only sends to allowed recipients and supports retry without premature access', async () => {
-    const approve = (email, expected = 200, role = 'viewer') => admin.call('/api/account/requests', 'POST', { email, role }, expected)
+    const approve = (email: string, expected = 200, role = 'viewer') => admin.call('/api/account/requests', 'POST', { email, role }, expected)
     await signup(pending, blockedMail)
     await signup(pending, mailFailure)
     await approve(applicant, 422, 'admin')
     await approve(blockedMail, 503)
     await approve(mailFailure, 502)
-    assert.equal((await database.client.backofficeAccount.findUnique({ where: { email: mailFailure } })).status, 'pending')
+    assert.equal((await database.client.backofficeAccount.findUnique({ where: { email: mailFailure } }))?.status, 'pending')
     rejects = false
     await approve(mailFailure)
-    const waiting = new Promise(resolve => { observeSend = resolve })
-    inFlight = new Promise(resolve => { release = resolve })
+    const waiting = new Promise<void>(resolve => { observeSend = resolve })
+    inFlight = new Promise<void>(resolve => { release = resolve })
     const first = approve(applicant)
     await waiting
     try {
       await approve(applicant, 409)
-      assert.equal((await database.client.backofficeAccount.findUnique({ where: { email: applicant } })).status, 'pending')
+      assert.equal((await database.client.backofficeAccount.findUnique({ where: { email: applicant } }))?.status, 'pending')
     } finally { release() }
     await first
     await approve(applicant, 409)
     assert.equal(deliveries.has(blockedMail), false)
     assert.equal(deliveries.has(applicant), true)
     const list = await admin.call('/api/account/requests')
-    assert.ok(list.rows.every(row => !row.passwordHash && !row.googleSub))
+    assert.ok(list.rows.every((row: RecordData) => !row.passwordHash && !row.googleSub))
   })
   await t.test('member password first login, account setup, stale session and logout', async () => {
     const temporary = deliveries.get(applicant)

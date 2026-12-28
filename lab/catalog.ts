@@ -1,4 +1,7 @@
-const modelInfo = {
+import type { DMMF } from '@prisma/client/runtime/library'
+import type { CatalogField } from './ui/contracts.ts'
+
+const modelInfo: Record<string, [label: string, group: string, description: string, title: string, columns: string[]]> = {
   CompanyProfile: ['ข้อมูลบริษัท', 'เว็บไซต์', 'ชื่อ คำแนะนำ โลโก้ และช่องทางติดต่อ', 'name', ['name', 'headline', 'contactEmail']],
   WebsiteContent: ['เนื้อหาเว็บไซต์', 'เว็บไซต์', 'ข้อความไทยและอังกฤษ สื่อ และการตั้งค่าตัวอักษรตามคีย์', 'key', ['key', 'th', 'en']],
   Person: ['บุคลากร', 'เว็บไซต์', 'ประวัติ รูป ตัวตนที่แสดงบนเว็บ และสถานะทีมงาน', 'displayName', ['displayName', 'title', 'slug']],
@@ -20,7 +23,9 @@ const modelInfo = {
   PasswordChallenge: ['คำขอรหัสผ่านตัวอย่าง', 'ผู้ใช้และสิทธิ์', 'ระเบียนจำลองสำหรับทดสอบวันหมดอายุและวัตถุประสงค์', 'email', ['email', 'purpose', 'expiresAt']],
   AdminSession: ['เซสชันตัวอย่าง', 'ผู้ใช้และสิทธิ์', 'ระเบียนจำลองสำหรับทดสอบการอ้างสมาชิกและวันหมดอายุ', 'id', ['id', 'memberId', 'expiresAt']],
 }
-const labels = {
+
+export type Model = ReturnType<typeof createCatalog>[number]
+const labels: Record<string, string> = {
   id: 'รหัสรายการ', key: 'คีย์ประจำรายการ', name: 'ชื่อ', slug: 'ชื่อย่อใน URL', headline: 'หัวเรื่อง', headlineAccent: 'คำเน้นในหัวเรื่อง',
   summary: 'สรุปย่อ', description: 'รายละเอียด', logoUrl: 'URL โลโก้', logoData: 'ข้อมูลไฟล์โลโก้', logoAlt: 'คำอธิบายโลโก้',
   contactEmail: 'อีเมลติดต่อ', contactPhone: 'เบอร์โทร', contactAddress: 'ที่อยู่', contactUrl: 'URL ติดต่อ', english: 'ข้อมูลภาษาอังกฤษ (JSON)',
@@ -41,7 +46,7 @@ const labels = {
   imageAlt: 'คำอธิบายภาพ', image: 'ข้อมูลภาพ', donation: 'ข้อมูลสนับสนุน (JSON)', reviewNote: 'บันทึกการพิจารณา',
 }
 const managed = new Set(['updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'tokenHash', 'passwordHash', 'root', 'statusChangedAt'])
-const enumValues = {
+const enumValues: Partial<Record<string, string[]>> = {
   ApplicationStatus: ['received', 'reviewing', 'accepted', 'closed'],
   ServiceIcon: ['web', 'systems', 'integration', 'support'],
   AiExpressSoftwareStatus: ['pending', 'reviewing', 'reviewed', 'risk'],
@@ -54,19 +59,22 @@ export const statuses = {
   web: 'เว็บ', systems: 'ระบบ', integration: 'เชื่อมต่อระบบ', support: 'สนับสนุน', invite: 'เชิญบัญชี', reset: 'รีเซ็ตรหัสผ่าน',
 }
 
-export function createCatalog(models, source) {
+export function createCatalog(models: readonly DMMF.Model[], source: string) {
   const modelMap = new Map(models.map(model => [model.name, model]))
   if (modelMap.size !== Object.keys(modelInfo).length) throw new Error('จำนวนโมเดลไม่ตรงกับรายการออกแบบ')
   return Object.entries(modelInfo).map(([name, info]) => {
     const model = modelMap.get(name)
+    if (!model) throw new Error('ไม่พบโมเดล ' + name)
     const [label, group, description, title, columns] = info
-    const table = source.match(new RegExp('model ' + name + ' \\{([\\s\\S]*?)\\n\\}'))[1]
+    const table = source.match(new RegExp('model ' + name + ' \\{([\\s\\S]*?)\\n\\}'))?.[1]
+    if (!table) throw new Error('ไม่พบนิยามโมเดล ' + name)
     const links = Object.fromEntries(model.fields.filter(field => field.relationFromFields?.length)
-      .map(field => [field.relationFromFields[0], field.type]))
+      .map(field => [field.relationFromFields?.[0], field.type]))
     if (name === 'AdminMember') links.roleId = 'AdminRole'
     if (name === 'AdminSession' || name === 'PasswordChallenge') links.memberId = 'AdminMember'
     const id = model.fields.find(field => field.isId)
-    const fields = model.fields.filter(field => field.kind !== 'object' && !managed.has(field.name))
+    if (!id) throw new Error('ไม่พบฟิลด์รหัสของ ' + name)
+    const fields: CatalogField[] = model.fields.filter(field => field.kind !== 'object' && !managed.has(field.name))
       .map(field => {
         const line = table.split('\n').find(line => line.trim().split(/\s+/)[0] === field.name)
         let choices = enumValues[field.type]
@@ -76,7 +84,7 @@ export function createCatalog(models, source) {
         return {
           name: field.name, label: name === 'Person' && field.name === 'title' ? 'ตำแหน่ง' : labels[field.name],
           type: field.type, allowEmpty: field.name === 'reviewNote', required: field.isRequired && !field.hasDefaultValue, nullable: !field.isRequired,
-          id: field.isId, generated: field.isId && field.hasDefaultValue, objectId: line.includes('@db.ObjectId'),
+          id: field.isId, generated: field.isId && field.hasDefaultValue, objectId: line?.includes('@db.ObjectId') ?? false,
           relation: links[field.name], choices, url: /Url$/.test(field.name), email: /email$/i.test(field.name),
           default: field.name === 'reviewNote' ? '' : field.hasDefaultValue && typeof field.default !== 'object' ? field.default : undefined,
         }

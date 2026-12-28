@@ -1,28 +1,41 @@
+import { element, messageOf } from './dom.js'
+import type { AccountRequest, Api, Role, Session } from './contracts.js'
+
 const googleMark = '<span class="google-mark" aria-hidden="true">G</span>'
-const heading = (title, lead) => '<h1>' + title + '</h1><p class="account-lead">' + lead + '</p>'
-const passwordField = (name, label, autocomplete, minlength = '') =>
+const heading = (title: string, lead: string) => '<h1>' + title + '</h1><p class="account-lead">' + lead + '</p>'
+const passwordField = (name: string, label: string, autocomplete: string, minlength = '') =>
   '<div class="account-field"><label for="account-' + name + '">' + label + '</label><div class="password-box"><input type="password" id="account-' + name +
   '" name="' + name + '" autocomplete="' + autocomplete + '" maxlength="128" ' + minlength +
   ' required><button type="button" class="reveal" aria-pressed="false" aria-label="แสดง' + label + '">แสดง</button></div></div>'
-const emailField = autocomplete => '<label class="account-field"><span>อีเมล</span><input name="email" type="email" autocomplete="' +
+const emailField = (autocomplete: string) => '<label class="account-field"><span>อีเมล</span><input name="email" type="email" autocomplete="' +
   autocomplete + '" maxlength="254" placeholder="name@example.com" required></label>'
-const submit = text => '<button class="primary account-submit" type="submit">' + text + '</button>'
+const submit = (text: string) => '<button class="primary account-submit" type="submit">' + text + '</button>'
 const feedback = '<p class="account-error" role="alert"></p>'
 const roleText = { admin: 'ผู้ดูแลสูงสุด', editor: 'เจ้าหน้าที่เนื้อหา', viewer: 'ผู้ตรวจอ่าน' }
 
-export const roleName = role => roleText[role] || ''
+export const roleName = (role: Role | null) => role ? roleText[role] : ''
 
-export function showAccountLoading(main) {
+export function showAccountLoading(main: HTMLElement) {
   main.innerHTML = '<section class="account-loading" aria-busy="true"><p role="status">กำลังตรวจสอบสถานะบัญชี</p>' +
     '<span class="skeleton" aria-hidden="true"></span><span class="skeleton" aria-hidden="true"></span><span class="skeleton" aria-hidden="true"></span></section>'
 }
 
-export function renderAccount(main, { session, mode, esc, api, ready, logout, googleFailed }) {
+type AccountView = {
+  session: Session
+  mode: string
+  esc: (value: unknown) => string
+  api: Api
+  ready: (session: Session) => Promise<void>
+  logout: () => void
+  googleFailed: boolean
+}
+
+export function renderAccount(main: HTMLElement, { session, mode, esc, api, ready, logout, googleFailed }: AccountView) {
   const setup = session.onboarding
   const request = !setup && mode === 'request'
   const form = setup
     ? heading('ตั้งค่าบัญชีครั้งแรก', 'ตั้งรหัสผ่านใหม่และกรอกชื่อ–นามสกุลเพื่อเข้าหลังบ้าน') +
-      '<p class="verified-email">' + esc(session.account.email) + '</p><form class="account-form">' +
+      '<p class="verified-email">' + esc(session.account?.email) + '</p><form class="account-form">' +
       '<div class="name-fields"><label class="account-field">ชื่อ<input name="firstName" maxlength="80" autocomplete="given-name" required></label>' +
       '<label class="account-field">นามสกุล<input name="lastName" maxlength="80" autocomplete="family-name" required></label></div>' +
       passwordField('password', 'รหัสผ่านใหม่', 'new-password', 'minlength="15"') +
@@ -46,10 +59,11 @@ export function renderAccount(main, { session, mode, esc, api, ready, logout, go
     '<div class="access-orbit" aria-hidden="true"></div><div class="access-copy"><p lang="en">Workspace</p>' +
     '<p>พื้นที่จัดการข้อมูลของทีม</p></div><p class="access-foot"><i aria-hidden="true"></i> สภาพแวดล้อมทดสอบ</p></div>' +
     '<div class="access-body"><article class="access-form">' + form + '</article></div></section>'
-  const outlet = main.querySelector('.access-form')
-  const inputForm = outlet.querySelector('form')
-  for (const toggle of outlet.querySelectorAll('.reveal')) toggle.onclick = () => {
+  const outlet = element('.access-form', main)
+  const inputForm = element<HTMLFormElement>('form', outlet)
+  for (const toggle of outlet.querySelectorAll<HTMLButtonElement>('.reveal')) toggle.onclick = () => {
     const field = toggle.previousElementSibling
+    if (!(field instanceof HTMLInputElement)) return
     const visible = field.type === 'password'
     field.type = visible ? 'text' : 'password'
     toggle.textContent = visible ? 'ซ่อน' : 'แสดง'
@@ -59,75 +73,88 @@ export function renderAccount(main, { session, mode, esc, api, ready, logout, go
   inputForm.onsubmit = async event => {
     event.preventDefault()
     const data = Object.fromEntries(new FormData(inputForm))
-    const error = inputForm.querySelector('.account-error')
+    const error = element('.account-error', inputForm)
     error.textContent = ''
-    if (setup && data.password !== data.confirm) { error.textContent = 'รหัสผ่านที่ยืนยันไม่ตรงกัน'; inputForm.elements.confirm.focus(); return }
+    if (setup && data.password !== data.confirm) { error.textContent = 'รหัสผ่านที่ยืนยันไม่ตรงกัน'; element('input[name=confirm]', inputForm).focus(); return }
     delete data.confirm
-    const button = event.submitter
+    const button = event.submitter ?? element<HTMLButtonElement>('button[type=submit]', inputForm)
+    if (!(button instanceof HTMLButtonElement)) return
     const original = button.textContent
     button.disabled = true
     button.textContent = 'กำลังดำเนินการ'
     inputForm.setAttribute('aria-busy', 'true')
     try {
       const path = setup ? 'setup' : request ? 'request' : 'login'
-      const result = await api('/api/account/' + path, 'POST', data)
+      const result = await api<Session>('/api/account/' + path, 'POST', data)
       if (request) {
         outlet.innerHTML = heading('ส่งคำขอแล้ว', 'เมื่อผู้ดูแลอนุมัติ ให้ตรวจอีเมลที่ใช้สมัครแล้วนำรหัสผ่านชั่วคราวมาเข้าสู่ระบบ') +
           '<p class="account-alt"><a class="button primary" href="#login">กลับหน้าเข้าสู่ระบบ</a></p>'
-        outlet.querySelector('a').focus()
+        element('a', outlet).focus()
       } else await ready(result)
-    } catch (cause) { error.textContent = cause.message }
+    } catch (cause) { error.textContent = messageOf(cause) }
     finally { button.disabled = false; button.textContent = original; inputForm.removeAttribute('aria-busy') }
   }
 }
 
-export async function renderRequests(main, { api, esc, showDialog, dialog, notify, noticeError, skeleton, isCurrent }) {
+type RequestView = {
+  api: Api
+  esc: (value: unknown) => string
+  showDialog: (title: string, meta: string) => void
+  dialog: HTMLDialogElement
+  notify: (message: string) => void
+  noticeError: (container: HTMLElement, error: unknown, retry?: () => void) => void
+  skeleton: () => string
+  isCurrent: () => boolean
+}
+
+export async function renderRequests(main: HTMLElement, { api, esc, showDialog, dialog, notify, noticeError, skeleton, isCurrent }: RequestView) {
   main.innerHTML = '<header class="page-head"><div><h1>คำขอเข้าหลังบ้าน</h1><p>กำหนดสิทธิ์และอนุมัติคำขอ ระบบจะส่งรหัสผ่านชั่วคราวไปยังอีเมลที่อนุญาตให้ทดสอบ</p></div></header>' +
     '<section class="panel"><div class="filters"><label>สถานะ <select id="requests-filter"><option value="pending">รออนุมัติ</option><option value="">ทั้งหมด</option></select></label>' +
     '<span class="count" role="status"></span></div><div id="requests-list"></div><div class="pager"></div></section>'
-  const list = main.querySelector('#requests-list')
-  const filter = main.querySelector('#requests-filter')
-  const count = main.querySelector('.count')
-  const pager = main.querySelector('.pager')
+  const list = element('#requests-list', main)
+  const filter = element<HTMLSelectElement>('#requests-filter', main)
+  const count = element('.count', main)
+  const pager = element('.pager', main)
   let page = 1
   let loaded = false
   let version = 0
-  function confirm(row) {
+  function confirm(row: AccountRequest) {
     showDialog(row.expired ? 'ส่งรหัสผ่านชั่วคราวอีกครั้ง' : 'อนุมัติคำขอ', row.email)
-    const outlet = dialog.querySelector('#dialog-body')
+    const outlet = element('#dialog-body', dialog)
     outlet.innerHTML = '<form><div class="confirm account-confirm"><p>ระบบจะส่งรหัสผ่านชั่วคราวให้บัญชีนี้</p>' +
       (row.expired ? '<p>คงสิทธิ์ ' + roleName(row.role) + '</p>' : '<label>สิทธิ์เริ่มต้น <select name="role"><option value="viewer">ผู้ตรวจอ่าน</option><option value="editor">เจ้าหน้าที่เนื้อหา</option></select></label>') +
       '</div><p class="form-error" role="alert"></p><div class="dialog-actions"><button type="button" data-cancel>ยกเลิก</button><button type="submit" class="primary">' +
       (row.expired ? 'ส่งรหัสอีกครั้ง' : 'อนุมัติและส่งอีเมล') + '</button></div></form>'
-    const form = outlet.querySelector('form')
-    form.querySelector('[data-cancel]').onclick = () => dialog.close()
-    form.querySelector('[data-cancel]').focus()
+    const form = element<HTMLFormElement>('form', outlet)
+    element<HTMLButtonElement>('[data-cancel]', form).onclick = () => dialog.close()
+    element<HTMLButtonElement>('[data-cancel]', form).focus()
     form.onsubmit = async event => {
       event.preventDefault()
-      const button = event.submitter
+      const button = event.submitter ?? element<HTMLButtonElement>('button[type=submit]', form)
+      if (!(button instanceof HTMLButtonElement)) return
       button.disabled = true
-      form.querySelector('.form-error').textContent = ''
+      element('.form-error', form).textContent = ''
       try {
-        await api('/api/account/requests', 'POST', { email: row.email, role: form.elements.role?.value || row.role })
+        await api('/api/account/requests', 'POST', { email: row.email, role: new FormData(form).get('role') || row.role })
         dialog.close()
         notify('ส่งรหัสผ่านชั่วคราวแล้ว')
         await load()
-      } catch (error) { form.querySelector('.form-error').textContent = error.message }
+      } catch (error) { element('.form-error', form).textContent = messageOf(error) }
       finally { button.disabled = false }
     }
   }
-  async function load() {
+  async function load(): Promise<void> {
     const request = ++version
     list.setAttribute('aria-busy', 'true')
     count.textContent = 'กำลังโหลดคำขอ'
     if (!loaded) list.innerHTML = skeleton()
     try {
-      const result = await api('/api/account/requests?' + new URLSearchParams({ page, status: filter.value }))
+      const result = await api<{ rows: AccountRequest[]; total: number }>('/api/account/requests?' + new URLSearchParams({ page: String(page), status: filter.value }))
       if (!isCurrent() || request !== version) return
       if (page > 1 && !result.rows.length) { page--; return load() }
       loaded = true
       count.textContent = result.total + ' รายการ'
-      const statusLabel = row => row.approvalMail === 'sending' && !row.canRetry ? 'กำลังส่งอีเมล' :
+      const statusLabel = (row: AccountRequest) => row.approvalMail === 'sending' && !row.canRetry ? 'กำลังส่งอีเมล' :
         row.approvalMail === 'failed' ? 'ส่งอีเมลไม่สำเร็จ' :
         row.expired ? 'รหัสชั่วคราวหมดอายุ' : row.status === 'pending' ? 'รออนุมัติ' : row.onboardingRequired ? 'รอตั้งค่าบัญชี' : 'เปิดใช้แล้ว'
       list.innerHTML = result.rows.length ? '<div class="request-grid">' + result.rows.map((row, index) => {
@@ -140,7 +167,7 @@ export async function renderRequests(main, { api, esc, showDialog, dialog, notif
               : '<small>อีเมลนี้ยังส่งทดสอบไม่ได้</small>'
             : row.status === 'approved' ? roleName(row.role) : '') + '</div></article>'
       }).join('') + '</div>' : '<div class="message"><strong>ยังไม่มีคำขอในสถานะนี้</strong></div>'
-      list.querySelectorAll('[data-row]').forEach(button => { button.onclick = () => confirm(result.rows[Number(button.dataset.row)]) })
+      list.querySelectorAll<HTMLButtonElement>('[data-row]').forEach(button => { button.onclick = () => confirm(result.rows[Number(button.dataset.row)]) })
       const totalPages = Math.max(1, Math.ceil(result.total / 30))
       pager.innerHTML = totalPages > 1 ? '<button data-prev ' + (page <= 1 ? 'disabled' : '') + '>ก่อนหน้า</button><span>หน้า ' + page + ' / ' + totalPages +
         '</span><button data-next ' + (page >= totalPages ? 'disabled' : '') + '>ถัดไป</button>' : ''
@@ -149,7 +176,7 @@ export async function renderRequests(main, { api, esc, showDialog, dialog, notif
     } catch (error) {
       if (isCurrent() && request === version) {
         count.textContent = 'โหลดคำขอไม่สำเร็จ'
-        if (loaded) notify(error.message)
+        if (loaded) notify(messageOf(error))
         else noticeError(list, error, load)
       }
     } finally { if (isCurrent() && request === version) list.setAttribute('aria-busy', 'false') }

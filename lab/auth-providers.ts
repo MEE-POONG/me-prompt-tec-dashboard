@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library'
 import { createTransport } from 'nodemailer'
-import { googleCallbackPath } from './auth.ts'
+import { googleCallbackPath, type AuthOptions, type GoogleProvider, type MailProvider } from './auth.ts'
 
-function googleProvider(clientId, clientSecret, origin) {
+function googleProvider(clientId: string, clientSecret: string, origin: string): GoogleProvider {
   const client = new OAuth2Client({ clientId, clientSecret, redirectUri: origin + googleCallbackPath })
 
   return {
@@ -38,7 +38,7 @@ function googleProvider(clientId, clientSecret, origin) {
   }
 }
 
-function googleCredentials(env) {
+function googleCredentials(env: NodeJS.ProcessEnv) {
   for (const prefix of ['MEPT_GOOGLE', 'AUTH_GOOGLE']) {
     const id = env[prefix + '_ID']?.trim()
     const secret = env[prefix + '_SECRET']?.trim()
@@ -47,35 +47,36 @@ function googleCredentials(env) {
   return null
 }
 
-function googleFileCredentials(file) {
+function googleFileCredentials(file?: string | URL) {
   if (!file) return null
   try {
     return googleCredentials(parseEnv(readFileSync(file, 'utf8')))
   } catch (error) {
-    if (error.code === 'ENOENT') return null
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
     throw error
   }
 }
 
-export function configuredAuth(env = process.env, { googleEnvFile } = {}) {
+export function configuredAuth(env = process.env, { googleEnvFile }: { googleEnvFile?: string | URL } = {}): AuthOptions {
   const credentials = googleCredentials(env) ?? googleFileCredentials(googleEnvFile)
-  const google = credentials
+  const google: AuthOptions['google'] = credentials
     ? origin => googleProvider(credentials.id, credentials.secret, origin)
     : null
-  let mail = null
+  let mail: MailProvider | null = null
   const allowed = new Set((env.MEPT_MAIL_TEST_TO || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean))
-  if (allowed.size && env.MEPT_SMTP_HOST && env.MEPT_SMTP_USER && env.MEPT_SMTP_PASS) {
+  const user = env.MEPT_SMTP_USER
+  if (allowed.size && env.MEPT_SMTP_HOST && user && env.MEPT_SMTP_PASS) {
     const port = Number(env.MEPT_SMTP_PORT || 587)
     const transport = createTransport({
       host: env.MEPT_SMTP_HOST, port, secure: port === 465, requireTLS: port !== 465,
-      auth: { user: env.MEPT_SMTP_USER, pass: env.MEPT_SMTP_PASS },
+      auth: { user, pass: env.MEPT_SMTP_PASS },
       connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 20000,
     })
     mail = {
       canSend: email => allowed.has(email),
       async send({ email, password, origin }) {
         const delivery = await transport.sendMail({
-          from: { name: 'ME PROMPT TEC', address: env.MEPT_SMTP_FROM || env.MEPT_SMTP_USER },
+          from: { name: 'ME PROMPT TEC', address: env.MEPT_SMTP_FROM || user },
           to: email,
           subject: 'ME PROMPT TEC · คำขอเข้าหลังบ้านได้รับอนุมัติ',
           text: [

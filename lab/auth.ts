@@ -1,10 +1,12 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { BackofficeAccount, DatabaseClient } from './database-types.ts'
+import type { RecordData, Session } from './ui/contracts.ts'
 
 export const googleCallbackPath = '/api/auth/google/callback'
 
 const DEFAULT_OWNER = 'humansaees0@gmail.com'
-const derive = promisify(scrypt)
 const sessionCookie = 'meptAccount'
 const oauthCookie = 'meptGoogle'
 const HOUR = 3600_000
@@ -13,56 +15,84 @@ const setupAge = 15 * 60_000
 const tempAge = 24 * HOUR
 const mailLeaseAge = 5 * 60_000
 const token = () => randomBytes(32).toString('base64url')
-const hash = value => createHash('sha256').update(value).digest('hex')
-const dateAfter = delay => new Date(Date.now() + delay)
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+const dateAfter = (delay: number) => new Date(Date.now() + delay)
 const createHold = () => 'local:' + randomUUID()
-const invalid = status => Object.assign(new Error(status === 401 ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง หรือบัญชียังเข้าใช้งานไม่ได้' : 'บัญชีนี้ยังเข้าใช้งานไม่ได้'), { status })
-const failure = (status, message) => Object.assign(new Error(message), { status })
-const emailText = value => typeof value === 'string' ? value.trim().toLowerCase() : ''
-const validEmail = value => value.length <= 254 && /^[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(value)
-const cleanName = value => typeof value === 'string' ? value.trim() : ''
-const validName = value => value.length >= 1 && value.length <= 80 && !/[\p{Cc}\p{Cf}]/u.test(value)
-const newPassword = value => typeof value === 'string' && value.length >= 15 && value.length <= 128 && !!value.trim()
+const invalid = (status: number) => Object.assign(new Error(status === 401 ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง หรือบัญชียังเข้าใช้งานไม่ได้' : 'บัญชีนี้ยังเข้าใช้งานไม่ได้'), { status })
+const failure = (status: number, message: string) => Object.assign(new Error(message), { status })
+const emailText = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : ''
+const validEmail = (value: string) => value.length <= 254 && /^[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(value)
+const cleanName = (value: unknown) => typeof value === 'string' ? value.trim() : ''
+const validName = (value: string) => value.length >= 1 && value.length <= 80 && !/[\p{Cc}\p{Cf}]/u.test(value)
+const newPassword = (value: unknown): value is string => typeof value === 'string' && value.length >= 15 && value.length <= 128 && !!value.trim()
 const scryptOptions = { N: 2 ** 17, r: 8, p: 1, maxmem: 160 * 1024 ** 2 }
 
-async function passwordHash(password, salt = randomBytes(16).toString('hex')) {
-  return salt + ':' + (await derive(password, salt, 64, scryptOptions)).toString('hex')
+const derive = promisify((password: string, salt: string, callback: (error: Error | null, key: Buffer) => void) =>
+  scrypt(password, salt, 64, scryptOptions, callback))
+
+export type GoogleProvider = {
+  start(state: string, nonce: string, verifier: string): string
+  exchange(code: string, nonce: string, verifier: string): Promise<{
+    subject: string; email: string; name?: string; authoritative: boolean
+  }>
 }
-async function matches(password, saved) {
+export type MailProvider = {
+  canSend(email: string): boolean
+  send(message: { email: string; password: string; origin: string }): Promise<void>
+}
+export type AuthOptions = {
+  ownerEmail?: string
+  ownerTemporaryPassword?: string
+  google?: ((origin: string) => GoogleProvider) | null
+  mail?: MailProvider | null
+}
+type AuthRequest = {
+  req: IncomingMessage
+  res: ServerResponse
+  url: URL
+  origin: string
+  send: (status: number, value: unknown) => void
+  bodyOf: (req: IncomingMessage) => Promise<RecordData | null>
+}
+
+async function passwordHash(password: string, salt = randomBytes(16).toString('hex')) {
+  return salt + ':' + (await derive(password, salt)).toString('hex')
+}
+async function matches(password: string, saved: string | null | undefined) {
   const [salt] = (saved || '').split(':')
   const computed = await passwordHash(password, salt || '00000000000000000000000000000000')
   return typeof saved === 'string' && saved.length === computed.length &&
     timingSafeEqual(Buffer.from(computed), Buffer.from(saved))
 }
-function cookie(req, key) {
+function cookie(req: IncomingMessage, key: string) {
   return req.headers.cookie?.match(new RegExp('(?:^|;\\s*)' + key + '=([A-Za-z0-9_-]{43})(?:;|$)'))?.[1]
 }
-function sendCookie(res, key, data, lifetime) {
+function sendCookie(res: ServerResponse, key: string, data: string, lifetime: number) {
   res.appendHeader('Set-Cookie', key + '=' + data + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + Math.floor(lifetime / 1000))
 }
 
-export async function createAccountAuth(client, options = {}) {
+export async function createAccountAuth(client: DatabaseClient, options: AuthOptions = {}) {
   const owner = emailText(options.ownerEmail ?? DEFAULT_OWNER)
   if (!validEmail(owner)) throw new Error('ADMIN_EMAIL ไม่ถูกต้อง')
   const { google, mail, ownerTemporaryPassword } = options
   const accounts = client.backofficeAccount
   const sessions = client.backofficeAccessSession
-  const state = new Map()
-  const limits = new Map()
+  const state = new Map<string, { browser: string; nonce: string; verifier: string; until: number }>()
+  const limits = new Map<string, { count: number; until: number }>()
   let passwordTasks = 0
-  async function limitedHash(work) {
+  async function limitedHash<T>(work: () => Promise<T>) {
     if (passwordTasks >= 2) throw failure(429, 'ระบบกำลังตรวจรหัสผ่าน กรุณาลองใหม่')
     passwordTasks++
     try { return await work() } finally { passwordTasks-- }
   }
-  function throttle(key, max, window = 10 * 60_000) {
+  function throttle(key: string, max: number, window = 10 * 60_000) {
     const now = Date.now()
     for (const [id, entry] of limits) if (entry.until <= now) limits.delete(id)
     if (!limits.has(key)) {
       if (limits.size >= 8000) throw failure(429, 'กรุณารอสักครู่แล้วลองใหม่')
       limits.set(key, { count: 0, until: now + window })
     }
-    if (++limits.get(key).count > max) throw failure(429, 'มีคำขอมากเกินไป กรุณาลองใหม่ในอีกสักครู่')
+    if (++limits.get(key)!.count > max) throw failure(429, 'มีคำขอมากเกินไป กรุณาลองใหม่ในอีกสักครู่')
   }
   await accounts.upsert({
     where: { email: owner }, update: {},
@@ -71,7 +101,7 @@ export async function createAccountAuth(client, options = {}) {
   if (ownerTemporaryPassword) {
     if (!newPassword(ownerTemporaryPassword)) throw new Error('MEPT_OWNER_TEMP_PASSWORD ต้องยาว 15–128 ตัวอักษร')
     const existing = await accounts.findUnique({ where: { email: owner } })
-    if (existing.onboardingRequired && !existing.passwordHash && existing.role === 'admin' && existing.status === 'approved') {
+    if (existing?.onboardingRequired && !existing.passwordHash && existing.role === 'admin' && existing.status === 'approved') {
       await accounts.updateMany({
         where: { email: owner, revision: existing.revision, onboardingRequired: true },
         data: { passwordHash: await passwordHash(ownerTemporaryPassword), temporaryUntil: dateAfter(tempAge), revision: { increment: 1 } },
@@ -79,11 +109,11 @@ export async function createAccountAuth(client, options = {}) {
     }
   }
 
-  function hasAccess(account) {
+  function hasAccess(account: BackofficeAccount | null): account is BackofficeAccount {
     return account?.status === 'approved' &&
       (account.email === owner ? account.role === 'admin' : ['viewer', 'editor'].includes(account.role))
   }
-  async function current(req) {
+  async function current(req: IncomingMessage) {
     const raw = cookie(req, sessionCookie)
     if (!raw) return null
     const session = await sessions.findUnique({ where: { digest: hash(raw) } })
@@ -92,7 +122,7 @@ export async function createAccountAuth(client, options = {}) {
     return hasAccess(account) && account.revision === session.accountRevision ? account : null
   }
   let lastCleanup = 0
-  async function issue(req, res, account) {
+  async function issue(req: IncomingMessage, res: ServerResponse, account: BackofficeAccount) {
     const oldToken = cookie(req, sessionCookie)
     const raw = token()
     const lifetime = account.onboardingRequired ? setupAge : maxAge
@@ -109,19 +139,19 @@ export async function createAccountAuth(client, options = {}) {
     })
     sendCookie(res, sessionCookie, raw, lifetime)
   }
-  const sessionInfo = account => ({
+  const sessionInfo = (account: BackofficeAccount | null): Session => ({
     role: account && !account.onboardingRequired ? account.role : null,
     onboarding: !!account?.onboardingRequired,
     account: account ? { email: account.email, firstName: account.firstName, lastName: account.lastName } : null,
     googleEnabled: !!google,
   })
 
-  async function approve(email, role, origin) {
+  async function approve(email: string, role: unknown, origin: string) {
     if (!validEmail(email) || email === owner) throw failure(404, 'ไม่พบคำขอ')
-    if (!['viewer', 'editor'].includes(role)) throw failure(422, 'กรุณาเลือกสิทธิ์')
+    if (role !== 'viewer' && role !== 'editor') throw failure(422, 'กรุณาเลือกสิทธิ์')
     const record = await accounts.findUnique({ where: { email } })
     if (!record) throw failure(404, 'ไม่พบคำขอ')
-    const expired = record.status === 'approved' && record.onboardingRequired && record.temporaryUntil <= new Date()
+    const expired = record.status === 'approved' && record.onboardingRequired && (!record.temporaryUntil || record.temporaryUntil <= new Date())
     if (record.status !== 'pending' && !expired) throw failure(409, 'คำขอนี้ได้รับการจัดการแล้ว')
     if (!mail?.canSend(email)) throw failure(503, 'ยังไม่ได้เปิดการส่งอีเมลให้ผู้รับทดสอบรายนี้')
     const lease = randomUUID()
@@ -150,12 +180,12 @@ export async function createAccountAuth(client, options = {}) {
         where: { email, mailLease: lease },
         data: { approvalMail: 'failed', mailLease: '', mailClaimedAt: null },
       })
-      if (error.status) throw error
+      if (error instanceof Error && 'status' in error && typeof error.status === 'number') throw error
       throw failure(502, 'ส่งอีเมลไม่สำเร็จ กรุณาลองอีกครั้ง')
     }
   }
 
-  async function handle({ req, res, url, origin, send, bodyOf }) {
+  async function handle({ req, res, url, origin, send, bodyOf }: AuthRequest) {
     const method = req.method
     const path = url.pathname
     const ip = req.socket.remoteAddress || 'loopback'
@@ -178,7 +208,7 @@ export async function createAccountAuth(client, options = {}) {
     }
     if (path === googleCallbackPath && method === 'GET') {
       const ticket = url.searchParams.get('state')
-      const flow = state.get(ticket)
+      const flow = ticket && state.get(ticket)
       const code = url.searchParams.get('code')
       let destination = '/?auth=google'
       if (flow && cookie(req, oauthCookie) === flow.browser) {
@@ -189,7 +219,7 @@ export async function createAccountAuth(client, options = {}) {
             const identity = await google(origin).exchange(code, flow.nonce, flow.verifier)
             const email = emailText(identity.email)
             const subject = 'google:' + identity.subject
-            const account = validEmail(email) && await accounts.findUnique({ where: { email } })
+            const account = validEmail(email) ? await accounts.findUnique({ where: { email } }) : null
             if (!identity.subject || !identity.authoritative || !hasAccess(account)) throw invalid(403)
             if (account.googleSub !== subject) {
               if (!account.googleSub.startsWith('local:')) throw invalid(403)
@@ -217,7 +247,7 @@ export async function createAccountAuth(client, options = {}) {
       if (email !== owner) {
         try {
           await accounts.upsert({ where: { email }, update: {}, create: { email, googleSub: createHold() } })
-        } catch (error) { if (error.code !== 'P2002') throw error }
+        } catch (error) { if (!(error instanceof Error) || !('code' in error) || error.code !== 'P2002') throw error }
       }
       send(202, { accepted: true })
       return true
@@ -231,7 +261,7 @@ export async function createAccountAuth(client, options = {}) {
       throttle('login-email:' + email, 10)
       const account = await accounts.findUnique({ where: { email } })
       const ok = await limitedHash(() => matches(password, account?.passwordHash))
-      if (!ok || !hasAccess(account) || (account.onboardingRequired && !(account.temporaryUntil > new Date()))) throw invalid(401)
+      if (!ok || !hasAccess(account) || (account.onboardingRequired && (!account.temporaryUntil || account.temporaryUntil <= new Date()))) throw invalid(401)
       await issue(req, res, account)
       send(200, sessionInfo(account))
       return true
@@ -280,7 +310,7 @@ export async function createAccountAuth(client, options = {}) {
         await approve(emailText(body?.email), body?.role, origin)
         send(200, { approved: true })
       } else {
-        const page = Math.max(1, Math.min(10000, Number.parseInt(url.searchParams.get('page'), 10) || 1))
+        const page = Math.max(1, Math.min(10000, Number.parseInt(url.searchParams.get('page') ?? '', 10) || 1))
         const where = { email: { not: owner }, ...(url.searchParams.get('status') === 'pending' && { status: 'pending' }) }
         const [rows, total] = await Promise.all([
           accounts.findMany({ where, orderBy: [{ requestedAt: 'desc' }, { email: 'asc' }], skip: (page - 1) * 30, take: 30, select: {
@@ -292,7 +322,7 @@ export async function createAccountAuth(client, options = {}) {
         send(200, { page, total, rows: rows.map(({ temporaryUntil, mailClaimedAt, ...row }) => ({
           ...row, mailAllowed: !!mail?.canSend(row.email),
           canRetry: row.approvalMail !== 'sending' || !mailClaimedAt || mailClaimedAt <= dateAfter(-mailLeaseAge),
-          expired: row.onboardingRequired && row.status === 'approved' && temporaryUntil <= new Date(),
+          expired: row.onboardingRequired && row.status === 'approved' && (!temporaryUntil || temporaryUntil <= new Date()),
         })) })
       }
       return true

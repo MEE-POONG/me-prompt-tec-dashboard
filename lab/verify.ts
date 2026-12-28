@@ -2,34 +2,35 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { startDatabase } from './database.ts'
 import { startApp } from './server.ts'
+import type { CatalogEntry, RecordData } from './ui/contracts.ts'
 
 const clock = '2027-01-10T08:30:00.000Z'
 const later = '2027-01-11T09:30:00.000Z'
 
 test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTEST', async t => {
   const db = await startDatabase()
-  let app
+  let app: Awaited<ReturnType<typeof startApp>> | undefined
   t.after(async () => { try { if (app) await app.stop() } finally { await db.stop() } })
-  app = await startApp(db, { fixtureRoles: true })
-  let cookie = ''
-  async function req(path, method = 'GET', body, expected = 200, headers = {}) {
-    const response = await fetch(app.url + path, { method, headers: {
+  const server = app = await startApp(db, { fixtureRoles: true })
+  let cookie: string | undefined = ''
+  async function req(path: string, method = 'GET', body?: unknown, expected = 200, headers: Record<string, string> = {}) {
+    const response = await fetch(server.url + path, { method, headers: {
       ...(cookie && { cookie }), ...(method !== 'GET' && { 'Content-Type': 'application/json', 'X-MEPT-Lab': '1' }), ...headers,
     }, body: body === undefined ? undefined : JSON.stringify(body) })
     const out = response.status === 204 ? null : await response.json()
     assert.equal(response.status, expected, method + ' ' + path + ': ' + JSON.stringify(out))
     return { out, cookie: response.headers.get('set-cookie')?.split(';')[0] }
   }
-  const records = (name, id) => '/api/records/' + name + (id == null ? '' : '/' + encodeURIComponent(id))
-  const ids = {}
+  const records = (name: string, id?: string) => '/api/records/' + name + (id == null ? '' : '/' + encodeURIComponent(id))
+  const ids: Record<string, string> = {}
   assert.equal((await req('/healthz')).out.ok, true)
   assert.equal((await req('/readyz')).out.ok, true)
   await req('/api/catalog', 'GET', undefined, 401)
   await req('/api/session', 'POST', { role: 'admin' }, 403, { Origin: 'https://example.test' })
   cookie = (await req('/api/session', 'POST', { role: 'admin' })).cookie
-  const catalog = (await req('/api/catalog')).out.models
+  const catalog: CatalogEntry[] = (await req('/api/catalog')).out.models
   assert.equal(catalog.length, 20)
-  const rows = [
+  const rows: [name: string, payload: () => RecordData, update: RecordData][] = [
     ['CompanyProfile', () => ({ id: 'test-company', name: 'บริษัทตัวอย่าง', summary: 'ข้อความแนะนำ', logoData: 'aGk=' }), { headline: 'หัวเรื่องใหม่' }],
     ['WebsiteContent', () => ({ key: 'home.test', th: 'สวัสดี', typography: { heading: 'Leelawadee' } }), { en: 'Hello', typography: { heading: 'Tahoma' } }],
     ['Person', () => ({ slug: 'test-person', displayName: 'ทีม [ทดลอง]' }), { isStaff: true }],
@@ -55,6 +56,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
 
   for (const [name, payload, update] of rows) await t.test(name + ' | create, list, detail, update', async () => {
     const model = catalog.find(model => model.name === name)
+    assert.ok(model, name)
     const created = (await req(records(name), 'POST', payload(), 201)).out
     const id = created[model.identifier] ?? created.id
     assert.ok(id)
@@ -62,7 +64,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.ok(!('tokenHash' in created) && !('passwordHash' in created))
     const row = (await req(records(name, id))).out
     assert.deepEqual(row, created)
-    assert.ok((await req(records(name))).out.rows.some(row => (row[model.identifier] ?? row.id) === id))
+    assert.ok((await req(records(name))).out.rows.some((row: RecordData) => (row[model.identifier] ?? row.id) === id))
     const changed = (await req(records(name, id), 'PATCH', update)).out
     for (const [key, value] of Object.entries(update)) assert.deepEqual(changed[key], value)
     assert.deepEqual((await req(records(name, id))).out, changed)
