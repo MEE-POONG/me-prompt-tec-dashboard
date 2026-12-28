@@ -6,7 +6,7 @@
 
 จาก E:/project/me-prompt-tec-b ใช้ npm.cmd run dev แล้วเปิด http://127.0.0.1:4338/ หน้าเข้าสู่ระบบเปิดได้ทันที ระบบสงวน ADMIN_EMAIL เป็นผู้ดูแลสูงสุด ใช้บัญชีนั้นผ่าน Google ที่ตั้งค่าแล้ว หรือใช้รหัสเริ่มต้นชั่วคราวที่เจ้าของกำหนดสำหรับทดสอบเอง ผู้สมัครคนอื่นใช้ปุ่มส่งคำขอเข้าระบบ
 
-การตั้งค่าทดสอบอ่านได้จากตัวแปรที่เจ้าของตั้งเอง หรือใช้ node --env-file=.env.auth lab/run.mjs ดูรายชื่อและความหมายใน [คู่มือบัญชี](lab/AUTH.md) ตัวเปิดจะใช้ Node, Prisma 6 และ MongoDB ที่มีอยู่ในเครื่อง ฐาน mongoDBTEST ของโหมด dev เก็บใต้ .lab-runtime/data/mongoDBTEST และไม่ใช้ DATABASE_URL ของระบบจริง หาก mongod อยู่ตำแหน่งอื่น ให้กำหนด MEPT_MONGOD เป็นพาธของไฟล์ที่มีอยู่
+Google ใช้คู่ AUTH_GOOGLE_ID / AUTH_GOOGLE_SECRET หรือ MEPT_GOOGLE_ID / MEPT_GOOGLE_SECRET จากเทอร์มินัลหรือจาก .env ของหลังบ้าน สำหรับค่าทดสอบอื่นให้ตั้งในเทอร์มินัลหรือใช้ node --env-file=.env.auth lab/run.mjs ดูรายชื่อและความหมายใน [คู่มือบัญชี](lab/AUTH.md) ตัวเปิดจะใช้ Node, Prisma 6 และ MongoDB ที่มีอยู่ในเครื่อง ฐาน mongoDBTEST ของโหมด dev เก็บใต้ .lab-runtime/data/mongoDBTEST และไม่ใช้ DATABASE_URL ของระบบจริง หาก mongod อยู่ตำแหน่งอื่น ให้กำหนด MEPT_MONGOD เป็นพาธของไฟล์ที่มีอยู่
 
 ## ตรวจซ้ำ
 

@@ -1,11 +1,68 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { googleProvider } from '../../me-prompt-tec/apps/api/google.ts'
+import { parseEnv } from 'node:util'
+import { googleCallbackPath } from './auth.mjs'
 
 const localRequire = createRequire(new URL('../../me-prompt-tec/package.json', import.meta.url))
 
-export function configuredAuth(env = process.env) {
-  const google = env.MEPT_GOOGLE_ID && env.MEPT_GOOGLE_SECRET
-    ? origin => googleProvider(env.MEPT_GOOGLE_ID, env.MEPT_GOOGLE_SECRET, origin)
+function googleProvider(clientId, clientSecret, origin) {
+  const { OAuth2Client, CodeChallengeMethod } = localRequire('google-auth-library')
+  const client = new OAuth2Client({ clientId, clientSecret, redirectUri: origin + googleCallbackPath })
+
+  return {
+    start(state, nonce, verifier) {
+      return client.generateAuthUrl({
+        scope: ['openid', 'email', 'profile'],
+        state,
+        nonce,
+        prompt: 'select_account',
+        code_challenge_method: CodeChallengeMethod.S256,
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+      })
+    },
+    async exchange(code, nonce, verifier) {
+      const { tokens } = await client.getToken({ code, codeVerifier: verifier })
+      if (!tokens.id_token) throw new Error('Missing Google identity')
+      const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: clientId })
+      const claims = ticket.getPayload()
+      if (!claims?.sub || !claims.email || claims.email_verified !== true || claims.nonce !== nonce) {
+        throw new Error('Unverified Google identity')
+      }
+      const email = claims.email.toLowerCase()
+      return {
+        subject: claims.sub,
+        email,
+        name: claims.name ?? email,
+        authoritative: email.endsWith('@gmail.com') || Boolean(claims.hd),
+      }
+    },
+  }
+}
+
+function googleCredentials(env) {
+  for (const prefix of ['MEPT_GOOGLE', 'AUTH_GOOGLE']) {
+    const id = env[prefix + '_ID']?.trim()
+    const secret = env[prefix + '_SECRET']?.trim()
+    if (id && secret) return { id, secret }
+  }
+  return null
+}
+
+function googleFileCredentials(file) {
+  if (!file) return null
+  try {
+    return googleCredentials(parseEnv(readFileSync(file, 'utf8')))
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+export function configuredAuth(env = process.env, { googleEnvFile } = {}) {
+  const credentials = googleCredentials(env) ?? googleFileCredentials(googleEnvFile)
+  const google = credentials
+    ? origin => googleProvider(credentials.id, credentials.secret, origin)
     : null
   let mail = null
   const allowed = new Set((env.MEPT_MAIL_TEST_TO || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean))

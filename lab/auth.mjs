@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 
+export const googleCallbackPath = '/api/auth/google/callback'
+
 const DEFAULT_OWNER = 'humansaees0@gmail.com'
 const derive = promisify(scrypt)
 const sessionCookie = 'meptAccount'
@@ -174,7 +176,7 @@ export async function createAccountAuth(client, options = {}) {
       res.end()
       return true
     }
-    if (path === '/api/admin/auth/google/callback' && method === 'GET') {
+    if (path === googleCallbackPath && method === 'GET') {
       const ticket = url.searchParams.get('state')
       const flow = state.get(ticket)
       const code = url.searchParams.get('code')

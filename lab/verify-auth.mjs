@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { startDatabase } from './database.mjs'
 import { startApp } from './server.mjs'
@@ -9,11 +12,40 @@ test('Google URL uses the exact local callback, PKCE and OpenID scope', () => {
   const config = configuredAuth({ MEPT_GOOGLE_ID: 'test-client', MEPT_GOOGLE_SECRET: 'test-secret' })
   const url = new URL(config.google(origin).start('test-state', 'test-nonce', 'test-verifier'))
   assert.equal(url.hostname, 'accounts.google.com')
-  assert.equal(url.searchParams.get('redirect_uri'), origin + '/api/admin/auth/google/callback')
+  assert.equal(url.searchParams.get('redirect_uri'), origin + '/api/auth/google/callback')
   assert.equal(url.searchParams.get('state'), 'test-state')
   assert.equal(url.searchParams.get('nonce'), 'test-nonce')
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
   assert.ok(url.searchParams.get('scope').split(' ').includes('openid'))
+})
+
+test('Google credentials support the existing AUTH names and prefer a complete pair', () => {
+  const origin = 'http://127.0.0.1:4338'
+  const auth = { AUTH_GOOGLE_ID: 'existing-client', AUTH_GOOGLE_SECRET: 'existing-secret' }
+  const clientId = env => new URL(configuredAuth(env).google(origin).start('state', 'nonce', 'verifier'))
+    .searchParams.get('client_id')
+
+  assert.equal(clientId(auth), 'existing-client')
+  assert.equal(clientId({ ...auth, MEPT_GOOGLE_ID: 'partial-client' }), 'existing-client')
+  assert.equal(clientId({ ...auth, MEPT_GOOGLE_ID: 'lab-client', MEPT_GOOGLE_SECRET: 'lab-secret' }), 'lab-client')
+  assert.equal(configuredAuth({ AUTH_GOOGLE_ID: 'client', MEPT_GOOGLE_SECRET: 'unrelated-secret' }).google, null)
+})
+
+test('local .env supplies Google credentials without importing unrelated settings', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'mept-google-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const googleEnvFile = join(directory, '.env')
+  const origin = 'http://127.0.0.1:4338'
+
+  assert.equal(configuredAuth({}, { googleEnvFile }).google, null)
+  await writeFile(googleEnvFile, 'AUTH_GOOGLE_ID="file-client"\nAUTH_GOOGLE_SECRET=file-secret\nADMIN_EMAIL=file@example.test\n')
+  const config = configuredAuth({}, { googleEnvFile })
+  const clientId = provider => new URL(provider(origin).start('state', 'nonce', 'verifier')).searchParams.get('client_id')
+  assert.equal(clientId(config.google), 'file-client')
+  assert.equal(config.ownerEmail, undefined)
+  assert.equal(clientId(configuredAuth({ AUTH_GOOGLE_ID: 'shell-client', AUTH_GOOGLE_SECRET: 'shell-secret' }, { googleEnvFile }).google), 'shell-client')
+  await writeFile(googleEnvFile, 'AUTH_GOOGLE_SECRET=file-secret\n')
+  assert.equal(configuredAuth({ AUTH_GOOGLE_ID: 'shell-client' }, { googleEnvFile }).google, null)
 })
 
 test('account lifecycle uses MongoDB and blocks data until first-time setup completes', async t => {
@@ -51,11 +83,12 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
       },
     },
     google(origin) {
+      const provider = configuredAuth({ AUTH_GOOGLE_ID: 'test-client', AUTH_GOOGLE_SECRET: 'test-secret' }).google(origin)
       return {
         start(state, nonce, verifier) {
           assert.match(nonce, /^[\w-]{43}$/)
           assert.match(verifier, /^[\w-]{43}$/)
-          return origin + '/mock?state=' + state
+          return provider.start(state, nonce, verifier)
         },
         async exchange(code) {
           if (!codes.has(code)) throw Error('simulated invalid token')
@@ -84,10 +117,13 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     return { call, jar }
   }
   async function callback(browser, ticket, code) {
-    return browser.call('/api/admin/auth/google/callback?code=' + code + '&state=' + ticket, 'GET', undefined, 303)
+    return browser.call('/api/auth/google/callback?code=' + code + '&state=' + ticket, 'GET', undefined, 303)
   }
   async function begin(browser) {
-    return new URL(await browser.call('/api/admin/auth/google', 'GET', undefined, 302)).searchParams.get('state')
+    const url = new URL(await browser.call('/api/admin/auth/google', 'GET', undefined, 302))
+    assert.equal(url.hostname, 'accounts.google.com')
+    assert.equal(url.searchParams.get('redirect_uri'), app.url + '/api/auth/google/callback')
+    return url.searchParams.get('state')
   }
   async function google(browser, code) { return callback(browser, await begin(browser), code) }
   const signup = (browser, email) => browser.call('/api/account/request', 'POST', { email }, 202)
