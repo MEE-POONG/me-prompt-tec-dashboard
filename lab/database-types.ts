@@ -19,12 +19,23 @@ export type BackofficeAccount = {
   lastLoginAt: Date | null
   permissionProfile: string | null
   notificationsSeenAt: Date | null
+  codingSkills: string | null
+  skills: string | null
+  profileRevision: number | null
+  avatarId: string | null
 }
 
 export type StoredProfile = { id: string; name: string; baseRole: string; grants: unknown; revision: number }
 type StoredPreference = { id: string; values: unknown; revision: number }
 type StoredAudit = { id: string; actor: string; target: string; action: string; occurredAt: Date; detail: string }
-type AccessSession = { digest: string; email: string; accountRevision: number; expiresAt: Date }
+type AccessSession = { digest: string; email: string; accountRevision: number; expiresAt: Date; personnelStamp: string | null }
+export type StoredDepartment = { id: string; name: string; revision: number }
+export type StoredPosition = StoredDepartment & { departmentId: string; grants: unknown }
+type PersonnelLink = { email: string; assignmentKey: string; version: string }
+type StoredPerson = RecordData & {
+  id: string; positionId: string | null; isStaff: boolean; suspendedAt: Date | null
+  dutyRevision: string | null; staffBeforeSuspension: boolean | null
+}
 type Query = { where?: RecordData; select?: RecordData; orderBy?: RecordData | RecordData[]; skip?: number; take?: number }
 
 export type Collection<Row> = {
@@ -43,10 +54,16 @@ export type Collection<Row> = {
 
 export type DatabaseTransaction = {
   backofficeAccount: Collection<BackofficeAccount>
+  backofficeProfileAvatar: Collection<{ id: string; bytes: Uint8Array }>
   backofficeAccessSession: Collection<AccessSession>
+  backofficePasswordReset: Collection<AccessSession>
   backofficePermissionProfile: Collection<StoredProfile>
   backofficePreference: Collection<StoredPreference>
   backofficeAudit: Collection<StoredAudit>
+  backofficeDepartment: Collection<StoredDepartment>
+  backofficePosition: Collection<StoredPosition>
+  backofficePersonnelLink: Collection<PersonnelLink>
+  person: Collection<StoredPerson>
 }
 
 export type DatabaseClient = DatabaseTransaction & {

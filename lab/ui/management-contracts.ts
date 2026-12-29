@@ -1,7 +1,7 @@
 import type { Role } from './contracts.js'
 
 export const managementLabels = { reports: 'รายงาน', users: 'ผู้ใช้งานและสิทธิ์', settings: 'ตั้งค่าระบบ' }
-export type ManagementAccess = { reports: boolean; settings: boolean; users: boolean }
+export type ManagementAccess = { reports: boolean; settings: boolean; settingsWrite: boolean; users: boolean }
 const publishedFields = new Set(['publishedAt', 'published'])
 const reviewModels = new Set(['InternshipApplication', 'AiExpressSoftware', 'AiExpressPrompt'])
 const reviewFields = new Set(['status', 'reviewNote', 'reviewedAt', 'reviewSha', 'report', 'history'])
@@ -19,6 +19,14 @@ export type Grant = { resource: string; actions: Permission[] }
 export type ProfileRole = Exclude<Role, 'admin'>
 export type PermissionProfile = { id: string; name: string; baseRole: ProfileRole; grants: Grant[]; revision: number }
 export type PermissionResource = { key: string; label: string; group: string; roles: Record<Role, Permission[]> }
+export type Department = { id: string; name: string; revision: number }
+export type Position = Department & { departmentId: string; grants: Grant[] }
+export type Organization = { departments: Department[]; positions: Position[]; resources: PermissionResource[] }
+export const profileSkillLimit = 1600
+export type PersonalProfile = {
+  email: string; firstName: string; lastName: string; codingSkills: string; skills: string; revision: number
+  avatarUrl: string | null; department: string | null; position: string | null; recoveryAllowed: boolean
+}
 
 export const preferenceOptions = {
   theme: ['system', 'crystal', 'midnight', 'aurora', 'sunset'],
@@ -58,12 +66,13 @@ export const defaultGeneral: GeneralSettings = {
 export type ManagedUser = {
   email: string; firstName: string; lastName: string; role: Role; status: string; revision: number
   requestedAt: string; lastLoginAt: string | null; permissionProfile: string | null
+  profileRevision: number
   onboardingRequired: boolean; protected: boolean; mailAllowed: boolean
 }
 export type AuditEvent = { id: string; actor: string; target: string; action: string; occurredAt: string; detail: string }
 export const auditLabels: Record<string, string> = {
   login: 'เริ่มเซสชัน', approve: 'อนุมัติบัญชี', invite: 'เพิ่มบัญชี', accountUpdate: 'แก้ไขบัญชี',
-  reset: 'ส่งรหัสผ่านชั่วคราว', profileCreate: 'สร้างชุดสิทธิ์', profileUpdate: 'แก้ไขชุดสิทธิ์',
+  reset: 'ส่งรหัสผ่านชั่วคราว', passwordChanged: 'ตั้งรหัสผ่านใหม่', profileCreate: 'สร้างชุดสิทธิ์', profileUpdate: 'แก้ไขชุดสิทธิ์',
   sessionRevoke: 'เพิกถอนเซสชัน', preferences: 'ปรับการตั้งค่า', general: 'แก้ไขช่องทางบริษัท',
 }
 export const reportPeriods = ['day', 'week', 'month', 'year'] as const

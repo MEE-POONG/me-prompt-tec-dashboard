@@ -17,9 +17,20 @@ model BackofficeAccount {
   lastLoginAt        DateTime?
   permissionProfile  String?
   notificationsSeenAt DateTime?
+  codingSkills        String?
+  skills              String?
+  profileRevision     Int?
+  avatarId            String?
 
   @@index([status, requestedAt])
   @@map("rebuild_backoffice_accounts")
+}
+
+model BackofficeProfileAvatar {
+  id    String @id @map("_id")
+  bytes Bytes
+
+  @@map("rebuild_backoffice_profile_avatars")
 }
 
 model BackofficePermissionProfile {
@@ -59,9 +70,54 @@ model BackofficeAccessSession {
   email           String
   accountRevision Int
   expiresAt       DateTime
+  personnelStamp String?
 
   @@index([email])
   @@index([expiresAt])
   @@map("rebuild_backoffice_sessions")
+}
+
+model BackofficePasswordReset {
+  digest          String   @id @map("_id")
+  email           String
+  accountRevision Int
+  personnelStamp  String?
+  expiresAt       DateTime
+
+  @@index([email])
+  @@index([expiresAt])
+  @@map("rebuild_backoffice_password_resets")
+}
+
+// Departments, positions and bindings live with the website's people collection.
+model BackofficeDepartment {
+  id           String @id @map("_id")
+  name         String
+  nameKey      String @unique
+  revision     Int    @default(0)
+  linkRevision Int    @default(0)
+
+  @@map("rebuild_backoffice_departments")
+}
+
+model BackofficePosition {
+  id           String @id @map("_id")
+  departmentId String
+  name         String
+  nameKey      String
+  grants       Json
+  revision     Int    @default(0)
+  linkRevision Int    @default(0)
+
+  @@unique([departmentId, nameKey])
+  @@map("rebuild_backoffice_positions")
+}
+
+model BackofficePersonnelLink {
+  email         String @id @map("_id")
+  assignmentKey String @unique
+  version       String
+
+  @@map("rebuild_backoffice_personnel_links")
 }
 

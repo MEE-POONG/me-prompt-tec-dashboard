@@ -61,6 +61,10 @@ model Person {
   profilePhoto Bytes?
   profilePhotoUpdatedAt DateTime?
   isStaff      Boolean                 @default(false)
+  positionId   String?
+  suspendedAt  DateTime?
+  dutyRevision String?
+  staffBeforeSuspension Boolean?
   displayOrder Int                     @default(0)
   publishedAt  DateTime?
   updatedAt    DateTime                @updatedAt
@@ -69,6 +73,7 @@ model Person {
   cohorts      InternshipCohortMember[]
 
   @@index([isStaff, publishedAt, displayOrder])
+  @@index([positionId])
   @@map("people")
 }
 

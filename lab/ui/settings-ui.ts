@@ -6,6 +6,7 @@ import { html, renderAudit } from './users-ui.js'
 
 type SettingsUI = {
   api: Api; admin: boolean; company: boolean; preferences: () => Preferences
+  canWrite: boolean
   save: (value: Preferences) => Promise<void>; notify: (message: string) => void
   selectAppearance: (patch: Partial<Preferences>) => Promise<void>
   subscribe: (handler: () => void) => () => void
@@ -45,7 +46,7 @@ function renderPreferences(outlet: HTMLElement, ui: SettingsUI) {
     '<div class="panel-head"><h2>การเคลื่อนไหว</h2></div><div class="fields">' +
     check('logoMotion', 'แอนิเมชันโลโก้ ME') + check('pageMotion', 'แอนิเมชันเปลี่ยนหน้า') + check('dashboardMotion', 'แอนิเมชันบนแดชบอร์ด') + '</div>' +
     '<div class="panel-head"><h2>การแจ้งเตือนในแอป</h2></div><div class="fields">' + check('recordNotices', 'ผลการจัดการข้อมูล') +
-    check('accountNotices', 'ผลการจัดการบัญชี') + '<p class="full">ข้อผิดพลาดและข้อความความปลอดภัยจะแสดงตามปกติ</p></div>' + footer + '</form>'
+    check('accountNotices', 'ผลการจัดการบัญชี') + '<p class="full">ข้อผิดพลาดและข้อความความปลอดภัยจะแสดงตามปกติ</p></div>' + (ui.canWrite ? footer : '') + '</form>'
   const form = element<HTMLFormElement>('form', outlet)
   const preview = element('.settings-preview', form)
   const format = element('span', preview)
@@ -71,6 +72,11 @@ function renderPreferences(outlet: HTMLElement, ui: SettingsUI) {
     } catch { format.textContent = 'เขตเวลาไม่ถูกต้อง' }
   }
   form.oninput = draw
+  draw()
+  if (!ui.canWrite) {
+    for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')) control.disabled = true
+    return
+  }
   form.onsubmit = async event => {
     event.preventDefault()
     const button = element<HTMLButtonElement>('[type=submit]', form)
@@ -85,7 +91,6 @@ function renderPreferences(outlet: HTMLElement, ui: SettingsUI) {
     catch (cause) { result.textContent = messageOf(cause) }
     finally { button.disabled = false }
   }
-  draw()
 }
 
 async function renderGeneral(outlet: HTMLElement, ui: SettingsUI) {
@@ -178,7 +183,7 @@ async function renderNotifications(outlet: HTMLElement, ui: SettingsUI) {
   try {
     const { rows } = await ui.api<{ rows: { id: string; action: string; occurredAt: string; unread: boolean }[] }>('/api/manage/notices')
     const text: Record<string, string> = {
-      approve: 'บัญชีได้รับอนุมัติ', reset: 'ส่งรหัสผ่านชั่วคราวแล้ว',
+      approve: 'บัญชีได้รับอนุมัติ', reset: 'ส่งรหัสผ่านชั่วคราวแล้ว', passwordChanged: 'ตั้งรหัสผ่านใหม่แล้ว',
       accountUpdate: 'ข้อมูลหรือสิทธิ์ของบัญชีถูกแก้ไข', sessionRevoke: 'เพิกถอนเซสชันของบัญชี',
     }
     outlet.innerHTML = '<div class="panel-head"><div><h2>การแจ้งเตือนบัญชี</h2><p>รายการล่าสุดสูงสุด 20 รายการ</p></div>' +
@@ -241,6 +246,7 @@ export function renderSystemSettings(main: HTMLElement, ui: SettingsUI) {
       if (id === changeId) status.textContent = 'บันทึกแล้ว'
     } catch (error) { if (id === changeId) status.textContent = messageOf(error) }
   }
+  choices.disabled = motion.disabled = !ui.canWrite
   choices.onchange = event => {
     const radio = event.target
     if (!(radio instanceof HTMLInputElement) || !radio.checked) return

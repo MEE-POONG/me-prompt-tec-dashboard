@@ -126,7 +126,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
   const rows: [name: string, payload: () => RecordData, update: RecordData][] = [
     ['CompanyProfile', () => ({ name: 'บริษัทตัวอย่าง', summary: 'ข้อความแนะนำ' }), { headline: 'หัวเรื่องใหม่' }],
     ['WebsiteContent', () => ({ key: 'home.test', th: 'สวัสดี', typography: { heading: 'Leelawadee' } }), { en: 'Hello', typography: { heading: 'Tahoma' } }],
-    ['Person', () => ({ slug: 'test-person', displayName: 'ทีม [ทดลอง]' }), { isStaff: true }],
+    ['Person', () => ({ slug: 'test-person', displayName: 'ทีม [ทดลอง]' }), { title: 'ที่ปรึกษา' }],
     ['Project', () => ({ slug: 'test-project', title: 'ผลงานตัวอย่าง', contentBlocks: [{ kind: 'text', text: 'ไทย' }] }), { featured: true }],
     ['ProjectImage', () => ({ id: 'test-image', projectId: ids.Project, data: examplePng }), { resourceFileId: 'fixture-resource' }],
     ['ProjectContributor', () => ({ projectId: ids.Project, personId: ids.Person }), { role: 'ออกแบบ' }],

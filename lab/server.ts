@@ -4,13 +4,14 @@ import { readFile } from 'node:fs/promises'
 import { createCatalog, type Model } from './catalog.ts'
 import { createAccountAuth, type AuthOptions } from './auth.ts'
 import { manage } from './management.ts'
-import { getPersonnel, organizationOptions, personnelCode, profilePhotoPath, savePersonnel } from './personnel.ts'
-import { changesRestrictedField, permissionCheck, permissionResources, recordPermission } from './permissions.ts'
+import { applyPosition, describePersonnel, getPersonnel, linkPersonnel, organization, organizationOptions, personnelAccess, personnelCode,
+  profilePhotoPath, savePersonnel, selectedAccount, setPersonnelDuty, writeOrganization } from './personnel.ts'
+import { changesRestrictedField, permissionCheck, permissionResources, positionPermissionCheck, positionResources, recordPermission } from './permissions.ts'
 import { analytics, reportFile } from './reports.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
 import { companyLogoOrigin, companyLogoUrl, rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
-import { fileLimitLabel, maxFileBytes, maxRecordCodeLength, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
+import { fileLimitLabel, maxFileBase64Length, maxFileBytes, maxRecordCodeLength, profileAvatarPath, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
 import { PersonnelValidationError } from './ui/personnel-contracts.ts'
 
 const assets: Record<string, [file: string, mime: string]> = {
@@ -24,7 +25,6 @@ const assets: Record<string, [file: string, mime: string]> = {
 const dbNames = (name: string) => name[0].toLowerCase() + name.slice(1)
 const isObject = (value: unknown): value is RecordData => value !== null && typeof value === 'object' && !Array.isArray(value)
 const defaultBodyLimit = 3_050_000
-const maxFileBase64Length = Math.ceil(maxFileBytes / 3) * 4
 const fileBodyLimit = maxFileBase64Length + 256 * 1024
 const imageModels = new Set(['CompanyProfile', 'ProjectImage', 'AiExpressPrompt'])
 const imageFilename = /\.(?:avif|bmp|gif|heic|heif|ico|jpe?g|png|svg|tiff?|webp)$/i
@@ -160,9 +160,10 @@ export async function startApp(database: Database, {
   if (fixtureRoles && websiteMode) throw new Error('ต้องใช้บัญชีหลังบ้านกับฐานข้อมูลเว็บไซต์')
   const auth = fixtureRoles ? null : await createAccountAuth(authClient, {
     ...authOptions, dataSource: websiteMode ? 'website' : 'test', accountSource: sharedAccounts ? 'shared' : 'local',
-  })
+  }, email => personnelAccess(client, email))
   const catalog = createCatalog(database.models, database.source).filter(model => fixtureRoles || model.group !== 'ผู้ใช้และสิทธิ์')
   const resources = permissionResources(catalog)
+  const delegable = positionResources(resources)
   const byName = new Map(catalog.map(model => [model.name, model]))
   const login = new Map<string, { role: Role; expires: number }>()
   const fixtures: Record<string, RecordData> = {
@@ -182,6 +183,14 @@ export async function startApp(database: Database, {
   const store = (name: string, db: DatabaseTransaction = clientFor(name)) =>
     (db as unknown as Record<string, Collection<RecordData>>)[dbNames(name)]
 
+  async function personnelAccount(data: RecordData, managePersonnel: boolean) {
+    const hasEmail = Object.hasOwn(data, 'accountEmail')
+    if (!managePersonnel && (hasEmail || Object.hasOwn(data, 'positionId'))) throw new HttpError(403, 'เฉพาะผู้ดูแลสูงสุดกำหนดตำแหน่งและผูกบัญชีได้')
+    if (!hasEmail) return undefined
+    if (!auth) throw new HttpError(422, 'ต้องใช้บัญชีหลังบ้านเพื่อผูกบุคลากร')
+    return selectedAccount(authClient, auth.owner, data.accountEmail)
+  }
+
   async function verifyLinks(model: Model, body: RecordData, db: DatabaseTransaction) {
     for (const field of model.fields) {
       const value = body[field.name]
@@ -197,7 +206,7 @@ export async function startApp(database: Database, {
     if (model.name === 'ProjectImage' && body.data == null && !body.resourceFileId) throw new HttpError(422, 'เลือกไฟล์ภาพหรือกรอกรหัสไฟล์ Resource')
   }
 
-  async function mutate(model: Model, method: 'POST' | 'PATCH' | 'DELETE', id?: string, body?: RecordData | null) {
+  async function mutate(model: Model, method: 'POST' | 'PATCH' | 'DELETE', id?: string, body?: RecordData | null, accountEmail?: string | null) {
     return serialize(async () => {
       const client = clientFor(model.name)
       const create = method === 'POST'
@@ -247,12 +256,18 @@ export async function startApp(database: Database, {
             if (model.name === 'AdminSession') data.tokenHash = 'fixture:' + randomUUID()
             if (model.name === 'PasswordChallenge') data.tokenHash = 'fixture:' + randomUUID()
             if (model.name === 'AiExpressPrompt') data.revision = randomUUID()
-            return responseRow(model, await delegate.create({ data, select: selectFor(model) }))
+            if (model.name === 'Person') await applyPosition(db, data)
+            const row = await delegate.create({ data, select: selectFor(model) })
+            if (model.name === 'Person' && accountEmail) await linkPersonnel(db, String(row.id), accountEmail)
+            return responseRow(model, row)
           }
           if (!where || id === undefined) throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง')
           const current = await delegate.findUnique({ where, select: selectFor(model) })
           if (!current) throw new HttpError(404, 'ไม่พบรายการ')
           if (method === 'DELETE') {
+            if (model.name === 'Person' && await db.backofficePersonnelLink.findUnique({ where: { assignmentKey: idValue(model, id) } })) {
+              throw new HttpError(409, 'กรุณายกเลิกการผูกบัญชีหลังบ้านก่อนลบบุคลากร')
+            }
             for (const child of catalog) {
               for (const field of child.fields.filter(field => field.relation === model.name)) {
                 if (await store(child.name, db).count({ where: { [field.name]: idValue(model, id) } })) {
@@ -263,7 +278,7 @@ export async function startApp(database: Database, {
             await delegate.delete({ where, select: { [idKey(model)]: true } })
             return null
           }
-          if (!Object.keys(data).length) throw new HttpError(422, 'กรุณาระบุช่องที่ต้องการแก้ไข')
+          if (!Object.keys(data).length && accountEmail === undefined) throw new HttpError(422, 'กรุณาระบุช่องที่ต้องการแก้ไข')
           if (!uploaded && field && Object.hasOwn(data, field.name)) {
             data.resourceImage = null
             const previousImage = resourceImage(current.resourceImage)
@@ -279,6 +294,13 @@ export async function startApp(database: Database, {
           await verifyLinks(model, { ...current, ...data }, db)
           if (model.name === 'AiExpressPrompt' || model.name === 'AiExpressSoftware') data.revision = randomUUID()
           if (model.name === 'InternshipApplication' && data.status && data.status !== current.status) data.statusChangedAt = new Date()
+          if (model.name === 'Person') {
+            await applyPosition(db, data, current)
+            if (accountEmail !== undefined) {
+              data.relationRevision = { increment: 1 }
+              await linkPersonnel(db, String(current.id), accountEmail)
+            }
+          }
           return responseRow(model, await delegate.update({ where, data, select: selectFor(model) }))
         })
       } catch (error) {
@@ -346,17 +368,28 @@ export async function startApp(database: Database, {
         role = account?.role ?? null
       }
       if (!role) throw new HttpError(401, 'กรุณาเข้าสู่ระบบก่อน')
+      if (url.pathname === profileAvatarPath && method === 'GET' && account) {
+        const id = account.avatarId
+        if (!id || url.searchParams.get('v') !== id) throw new HttpError(404, 'ไม่พบรูปโปรไฟล์')
+        const avatar = await authClient.backofficeProfileAvatar.findUnique({ where: { id }, select: { bytes: true } })
+        if (!avatar) throw new HttpError(404, 'ไม่พบรูปโปรไฟล์')
+        res.writeHead(200, { 'Content-Type': 'image/webp', 'Content-Length': avatar.bytes.byteLength, 'Cross-Origin-Resource-Policy': 'same-origin' })
+        return res.end(avatar.bytes)
+      }
       const profileId = role === 'admin' ? null : account?.permissionProfile
-      const profile = profileId ? await authClient.backofficePermissionProfile.findUnique({ where: { id: profileId } }) : null
-      const can = permissionCheck(resources, role, profileId, profile)
+      const positioned = account?.personnel.linked === true
+      const profile = profileId && !positioned ? await authClient.backofficePermissionProfile.findUnique({ where: { id: profileId } }) : null
+      const can = positioned ? positionPermissionCheck(delegable, account.personnel.position?.grants) : permissionCheck(resources, role, profileId, profile)
+      const restricted = positioned || !!profileId
       const visible = catalog.filter(model => can(model.name, 'view'))
       const admin = !!auth && account?.email === auth.owner && role === 'admin'
+      const managePersonnel = admin || fixtureRoles && role === 'admin'
       if (url.pathname === '/api/catalog' && method === 'GET') return send(200, {
-        management: auth ? { reports: can('Reports', 'view'), users: admin, settings: can('Settings', 'view') } : undefined,
+        management: auth ? { reports: can('Reports', 'view'), users: admin, settings: can('Settings', 'view'), settingsWrite: can('Settings', 'update') } : undefined,
         models: visible.map(model => ({
           ...model, safeSelect: undefined, canCreate: can(model.name, 'create'), canEdit: can(model.name, 'update'),
           canDelete: can(model.name, 'delete'), canPublish: can(model.name, 'publish'), canApprove: can(model.name, 'approve'),
-          ...(model.name === 'Person' && { personnelForm: true }),
+          ...(model.name === 'Person' && { personnelForm: true, canManagePersonnel: managePersonnel }),
         })),
       })
       if (url.pathname === '/api/manage/reports' && method === 'GET' && auth && account) {
@@ -369,8 +402,19 @@ export async function startApp(database: Database, {
         res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': 'attachment; filename="me-report.' + format + '"' })
         return res.end(bytes)
       }
+      const body = () => bodyOf(req, url.pathname === '/api/manage/me' && method === 'PATCH' ? fileBodyLimit : 64 * 1024)
+      const endpoint = url.pathname.slice('/api/manage/'.length)
+      if (url.pathname.startsWith('/api/manage/') && ['organization', 'departments', 'positions', 'personnel-duty'].includes(endpoint)) {
+        if (!managePersonnel) throw new HttpError(403, 'เฉพาะผู้ดูแลสูงสุดจัดการตำแหน่งและหน้าที่บุคลากรได้')
+        if (endpoint === 'organization' && method === 'GET') return send(200, await organization(client, delegable))
+        if (endpoint === 'personnel-duty' && method === 'PATCH') return send(200, await setPersonnelDuty(client, await body()))
+        if ((endpoint === 'departments' || endpoint === 'positions') && (method === 'POST' || method === 'PATCH' || method === 'DELETE')) {
+          return send(200, await writeOrganization(client, delegable, endpoint, method, await body()))
+        }
+        throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
+      }
       if (url.pathname.startsWith('/api/manage/') && auth && account) return send(200, await manage({
-        auth, actor: account, method, db: authClient, url, origin, body: () => bodyOf(req, 64 * 1024), can, resources,
+        auth, actor: account, method, db: authClient, url, origin, body, can, resources,
       }))
       if (url.pathname === '/api/overview' && method === 'GET') {
         const count = (name: string, where: RecordData) => visible.some(model => model.name === name) ? store(name).count({ where }) : null
@@ -420,8 +464,15 @@ export async function startApp(database: Database, {
           }
           if (method === 'POST' && !id || method === 'PATCH' && id) {
             const input = await bodyOf(req, fileBodyLimit)
+            let accountEmail: string | null | undefined
+            if (input) {
+              if (id && (Object.hasOwn(input, 'positionId') || Object.hasOwn(input, 'accountEmail'))) {
+                throw new HttpError(422, 'กำหนดตำแหน่งและบัญชีหลังบ้านในฟอร์มแก้ไขโปรไฟล์และสิทธิ์')
+              }
+              accountEmail = await personnelAccount(input, managePersonnel)
+            }
             const row = await serialize(() => savePersonnel({ db: client, people: db => store('Person', db),
-              actor: account?.email ?? role, id: id?.toLowerCase(), input }))
+              actor: account?.email ?? role, id: id?.toLowerCase(), input, accountEmail }))
             return send(method === 'POST' ? 201 : 200, row)
           }
           throw new HttpError(405, 'วิธีเรียกใช้ข้อมูลบุคลากรไม่รองรับ')
@@ -453,14 +504,21 @@ export async function startApp(database: Database, {
       if (method === 'POST' && !id || method === 'PATCH' && id) {
         const limit = model.fields.some(field => field.type === 'Bytes') ? fileBodyLimit : defaultBodyLimit
         let data = await bodyOf(req, limit)
-        if (profileId && changesRestrictedField(model.name, data, can)) throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์เผยแพร่หรืออนุมัติรายการ')
-        if (profileId && data && model.fields.some(field => field.relation && data?.[field.name] != null && !can(field.relation, 'view'))) {
+        if (restricted && changesRestrictedField(model.name, data, can)) throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์เผยแพร่หรืออนุมัติรายการ')
+        if (restricted && data && model.fields.some(field => field.relation && data?.[field.name] != null && !can(field.relation, 'view'))) {
           throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์ใช้ข้อมูลที่เชื่อมโยง')
         }
-        if (profileId && method === 'POST' && model.name === 'AiExpressPrompt' && data && !can(model.name, 'approve')) {
+        if (restricted && method === 'POST' && model.name === 'AiExpressPrompt' && data && !can(model.name, 'approve')) {
           data = { ...data, status: 'pending', reviewNote: '' }
         }
-        return send(method === 'POST' ? 201 : 200, await mutate(model, method, id || undefined, data))
+        let accountEmail: string | null | undefined
+        if (model.name === 'Person' && isObject(data)) {
+          accountEmail = await personnelAccount(data, managePersonnel)
+          const { accountEmail: _link, ...fields } = data
+          data = fields
+        }
+        const row = await mutate(model, method, id || undefined, data, accountEmail)
+        return send(method === 'POST' ? 201 : 200, model.name === 'Person' && row ? (await describePersonnel(client, [row], managePersonnel))[0] : row)
       }
       if (method === 'DELETE' && id) return send(204, await mutate(model, method, id))
       if (method !== 'GET') throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
@@ -469,7 +527,8 @@ export async function startApp(database: Database, {
       if (id) {
         const row = await delegate.findUnique({ where: idWhere(model, id), select: selectFor(model) })
         if (!row) throw new HttpError(404, 'ไม่พบรายการ')
-        return send(200, responseRow(model, row))
+        const result = responseRow(model, row)
+        return send(200, model.name === 'Person' ? (await describePersonnel(client, [result], managePersonnel))[0] : result)
       }
       const q = (url.searchParams.get('q') || '').trim().slice(0, 100)
       const search = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -478,14 +537,16 @@ export async function startApp(database: Database, {
       if (filter && !status?.choices?.includes(filter)) throw new HttpError(422, 'ตัวกรองสถานะไม่ถูกต้อง')
       const page = Math.max(1, Math.min(100000, Number.parseInt(url.searchParams.get('page') ?? '', 10) || 1))
       const size = Math.max(1, Math.min(100, Number.parseInt(url.searchParams.get('size') ?? '', 10) || 20))
-      const searchFields = model.fields.filter(field => field.type === 'String' && !field.objectId && !field.choices && (model.columns.includes(field.name) || field.name === model.title))
+      const searchFields = model.fields.filter(field => field.type === 'String' && !field.objectId && !field.choices && field.name !== 'positionId' &&
+        (model.columns.includes(field.name) || field.name === model.title || model.name === 'Person' && field.name === 'title'))
       const where = {
         ...(model.name === 'AdminSession' && sessionFixtureWhere), ...(filter && { status: filter }),
         ...(q && searchFields.length ? { OR: searchFields.map(field => ({ [field.name]: { contains: search, mode: 'insensitive' } })) } : {}),
       }
       const orderBy = { [idKey(model)]: 'asc' }
       const [rows, total] = await Promise.all([delegate.findMany({ where, select: selectFor(model), orderBy, skip: (page - 1) * size, take: size }), delegate.count({ where })])
-      return send(200, { rows: rows.map(row => responseRow(model, row)), total, page, size, searchable: searchFields.length > 0 })
+      const result = rows.map(row => responseRow(model, row))
+      return send(200, { rows: model.name === 'Person' ? await describePersonnel(client, result, managePersonnel) : result, total, page, size, searchable: searchFields.length > 0 })
     } catch (error) {
       if (res.headersSent) return res.end()
       if (error instanceof PersonnelValidationError) return send(422, { error: error.message, field: error.field })
@@ -507,6 +568,7 @@ export async function startApp(database: Database, {
   const origin = 'http://localhost:' + address.port
   localOrigins.set('localhost:' + address.port, origin)
   localOrigins.set('127.0.0.1:' + address.port, 'http://127.0.0.1:' + address.port)
+  if (authOptions?.publicOrigin) localOrigins.set(new URL(authOptions.publicOrigin).host, authOptions.publicOrigin)
   return { url: origin, stop: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) }
 }
 

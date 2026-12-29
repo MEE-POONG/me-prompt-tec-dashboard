@@ -4,7 +4,7 @@ import type { CatalogField } from './ui/contracts.ts'
 const modelInfo: Record<string, [label: string, group: string, description: string, title: string, columns: string[]]> = {
   CompanyProfile: ['ข้อมูลบริษัท', 'เว็บไซต์', 'ชื่อ คำแนะนำ โลโก้ และช่องทางติดต่อ', 'name', ['name', 'headline', 'contactEmail']],
   WebsiteContent: ['เนื้อหาเว็บไซต์', 'เว็บไซต์', 'ข้อความไทยและอังกฤษ สื่อ และการตั้งค่าตัวอักษรตามคีย์', 'key', ['key', 'th', 'en']],
-  Person: ['บุคลากร', 'เว็บไซต์', 'ประวัติ รูป ตัวตนที่แสดงบนเว็บ และสถานะทีมงาน', 'displayName', ['displayName', 'title', 'slug']],
+  Person: ['บุคลากร', 'เว็บไซต์', 'จัดการประวัติ ตำแหน่งตามแผนก และสถานะการปฏิบัติหน้าที่', 'displayName', ['displayName', 'positionId', 'slug']],
   Project: ['ผลงาน', 'เว็บไซต์', 'โครงการ เนื้อหา ภาพปก และสถานะเผยแพร่', 'title', ['title', 'slug', 'publishedAt']],
   ProjectImage: ['รูปผลงาน', 'เว็บไซต์', 'ไฟล์ภาพของผลงานหรือรหัสอ้างอิง Resource', 'id', ['id', 'projectId', 'resourceFileId']],
   ProjectContributor: ['ผู้ร่วมโครงการ', 'เว็บไซต์', 'เชื่อมผลงานกับบุคลากรและระบุหน้าที่', 'role', ['projectId', 'personId', 'role']],
@@ -31,7 +31,7 @@ const labels: Record<string, string> = {
   contactEmail: 'อีเมลติดต่อ', contactPhone: 'เบอร์โทร', contactAddress: 'ที่อยู่', contactUrl: 'URL ติดต่อ', english: 'ข้อมูลภาษาอังกฤษ (JSON)',
   th: 'ข้อความภาษาไทย', en: 'ข้อความภาษาอังกฤษ', filename: 'ชื่อไฟล์', mime: 'ชนิดไฟล์ (MIME)', data: 'ข้อมูลไฟล์',
   typography: 'รูปแบบตัวอักษร (JSON)', displayName: 'ชื่อที่แสดง', title: 'ชื่อเรื่อง', biography: 'ประวัติ', photoUrl: 'URL รูปถ่าย',
-  photoAlt: 'คำอธิบายรูป', isStaff: 'เป็นทีมงาน', displayOrder: 'ลำดับแสดง', publishedAt: 'วันเผยแพร่', coverUrl: 'URL ภาพปก',
+  photoAlt: 'คำอธิบายรูป', positionId: 'ตำแหน่งหลังบ้าน', displayOrder: 'ลำดับแสดง', publishedAt: 'วันเผยแพร่', coverUrl: 'URL ภาพปก',
   coverAlt: 'คำอธิบายภาพปก', contentBlocks: 'บล็อกเนื้อหา (JSON)', projectUrl: 'URL ผลงาน', featured: 'ผลงานเด่น',
   projectId: 'ผลงาน', personId: 'บุคลากร', role: 'หน้าที่ (ไทย)', roleEn: 'หน้าที่ (อังกฤษ)', resourceFileId: 'รหัสไฟล์ Resource',
   startsOn: 'วันเริ่ม', endsOn: 'วันสิ้นสุด', cohortId: 'รุ่นฝึกงาน', websiteUrl: 'URL เว็บไซต์', icon: 'ไอคอน',
@@ -46,7 +46,8 @@ const labels: Record<string, string> = {
   imageAlt: 'คำอธิบายภาพ', image: 'ข้อมูลภาพ', donation: 'ข้อมูลสนับสนุน (JSON)', reviewNote: 'บันทึกการพิจารณา',
 }
 const privateFields = new Set(['passwordHash', 'tokenHash', 'personnelDetails', 'profilePhoto'])
-const managed = new Set([...privateFields, 'updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'root', 'statusChangedAt', 'resourceImage', 'profilePhotoUpdatedAt'])
+const managed = new Set([...privateFields, 'updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'root', 'statusChangedAt', 'resourceImage', 'profilePhotoUpdatedAt',
+  'isStaff', 'suspendedAt', 'dutyRevision', 'staffBeforeSuspension'])
 const enumValues: Partial<Record<string, string[]>> = {
   ApplicationStatus: ['received', 'reviewing', 'accepted', 'closed'],
   ServiceIcon: ['web', 'systems', 'integration', 'support'],
@@ -83,7 +84,7 @@ export function createCatalog(models: readonly DMMF.Model[], source: string) {
         if (name === 'PasswordChallenge' && field.name === 'purpose') choices = ['invite', 'reset']
         let fieldLabel = labels[field.name]
         if (!fieldLabel) throw new Error('ขาดคำอธิบายช่อง ' + name + '.' + field.name)
-        if (name === 'Person' && field.name === 'title') fieldLabel = 'ตำแหน่ง'
+        if (name === 'Person' && field.name === 'title') fieldLabel = 'ข้อความตำแหน่งบนหน้าเว็บ'
         if (name === 'InternshipCohort' && field.isId) fieldLabel = 'รหัสอ้างอิงในระบบ'
         return {
           name: field.name, label: fieldLabel,

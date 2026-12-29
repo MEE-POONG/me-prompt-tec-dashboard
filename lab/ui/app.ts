@@ -1,13 +1,13 @@
 import { renderAccount, renderRequests, roleName, showAccountLoading } from './account-ui.js'
 import { ThemeProvider } from './appearance.js'
-import { actionButton, element as $, fileBase64, filePicker, icon, installActionTooltips, installFilePickers, messageOf } from './dom.js'
+import { actionButton, element as $, fileBase64, filePicker, icon, installActionTooltips, installFilePickers, messageOf, showAccountAvatar } from './dom.js'
 import { fileLimitLabel, googleNotices, maxFileBytes, maxRecordCodeLength, type CatalogEntry, type CatalogField, type RecordData, type RecordPage, type Role, type Session } from './contracts.js'
 import { deactivateMELogoAnimation, MELogoAnimation } from './me-logo-animation.js'
-import { managementLabels, permissionForField, type ManagementAccess, type Preferences, type SavedPreferences } from './management-contracts.js'
+import { managementLabels, permissionForField, type ManagementAccess, type Organization, type Preferences, type SavedPreferences } from './management-contracts.js'
+import { installPersonnelPositionHint, personnelAccountField, personnelPositionField, renderOrganization, renderPersonalProfile, renderPersonnelEditor, unassignedLegacy } from './personnel-ui.js'
 import { renderReports } from './reports-ui.js'
-import { renderPersonnelEditor } from './personnel-ui.js'
 import { renderSystemSettings } from './settings-ui.js'
-import { renderUsers } from './users-ui.js'
+import { formDialog, renderUsers } from './users-ui.js'
 
 const main = $('#main')
 const nav = $('#nav')
@@ -33,6 +33,8 @@ const pathFor = (name: string, id?: string | null) => '/api/records/' + name + (
 const overviewLabel = 'ภาพรวม'
 const settingsLabel = 'ตั้งค่าเว็บไซต์'
 const requestsLabel = 'คำขอเข้าหลังบ้าน'
+const organizationLabel = 'แผนก ตำแหน่ง และสิทธิ์'
+const profileLabel = 'โปรไฟล์ของฉัน'
 const groupIcons: Record<string, string> = { เว็บไซต์: 'website', ฝึกงาน: 'internship', 'AI Express': 'ai', 'ผู้ใช้และสิทธิ์': 'accounts' }
 const siteSettings = [
   { name: 'CompanyProfile', icon: 'building', title: 'ข้อมูลบริษัทและแบรนด์', description: 'ชื่อ โลโก้ คำแนะนำ และข้อมูลติดต่อ' },
@@ -53,6 +55,8 @@ let confirmedPreferences = display.preferences()
 let preferenceQueue: Promise<unknown> = Promise.resolve()
 let releaseSettings: (() => void) | undefined
 let role: Role | null = null
+let resetToken = ''
+let resetDone = false
 let session: Session = { role: null, onboarding: false, account: null, googleEnabled: false }
 const authQuery = new URLSearchParams(location.search).get('auth')
 let authNotice = Object.values(googleNotices).find(notice => notice === authQuery)
@@ -63,9 +67,14 @@ let dialogVersion = 0
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
 async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<T> {
+  const accountAtRequest = session.account?.email
   const response = await fetch(url, { method, headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-MEPT-Lab': '1' }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (response.status === 204) return null as T
   const result = await response.json()
+  if (response.status === 401 && role && accountAtRequest && accountAtRequest === session.account?.email && !url.startsWith('/api/account/')) {
+    history.replaceState(null, '', location.pathname + '#login')
+    void applySession({ ...session, role: null, account: null, onboarding: false })
+  }
   if (!response.ok) throw new Error(result.error || 'โหลดข้อมูลไม่สำเร็จ')
   return result
 }
@@ -85,7 +94,7 @@ function savePreferences(patch: Partial<Preferences>, immediate = false) {
   const action = ++preferenceAction
   if (immediate) display.applyPreferences({ ...display.preferences(), ...patch })
   const task = preferenceQueue.then(async () => {
-    if (epoch !== preferenceEpoch || !management?.settings) return
+    if (epoch !== preferenceEpoch || !management?.settingsWrite) return
     try {
       const values = { ...confirmedPreferences, ...patch }
       const saved = await api<SavedPreferences>('/api/manage/preferences', 'PATCH', { values, revision: preferenceRevision })
@@ -146,11 +155,11 @@ function renderNav() {
   const managed = management && [
     management.reports && link('management-reports', managementLabels.reports, 'report'),
     management.users && link('management-users', managementLabels.users, 'accounts') +
-      '<div class="nav-children">' + link('requests', requestsLabel) + '</div>',
+      '<div class="nav-children">' + link('requests', requestsLabel) + link('organization', organizationLabel) + '</div>',
     management.settings && link('management-settings', managementLabels.settings, 'settings'),
   ].filter(Boolean).join('')
   nav.innerHTML = '<div class="nav-section">' + link('overview', overviewLabel, 'overview') +
-    (availableSettings().length ? link('website-settings', settingsLabel, 'settings') : '') + '</div>' +
+    (availableSettings().length || management?.users ? link('website-settings', settingsLabel, 'settings') : '') + '</div>' +
     '<div class="nav-section">' + [...groups].map(([group, models]) =>
       '<details><summary>' + icon(groupIcons[group] ?? 'website') + '<span>' + esc(group) + '</span>' + icon('chevron') + '</summary>' +
       '<div class="nav-children">' + models.map(model => link(model.name, model.label)).join('') + '</div></details>').join('') + '</div>' +
@@ -175,9 +184,9 @@ function updateLocation(active: string, title: string, group: string) {
 
 function updateAccount() {
   const { account } = session
-  const label = role ? roleName(role) : ''
+  const label = account?.linked ? account.positionLabel ?? 'รอจัดตำแหน่ง' : role ? roleName(role) : ''
   const name = [account?.firstName, account?.lastName].filter(Boolean).join(' ')
-  $('#account-initial').textContent = Array.from(name)[0]?.toUpperCase() ?? 'M'
+  showAccountAvatar($('#account-initial'), name, account?.avatarUrl)
   $('#account-name').textContent = name || label
   $('#account-email').textContent = account?.email ?? ''
   $('#account-role').textContent = label
@@ -204,7 +213,10 @@ function renderWebsiteSettings(settings: ReturnType<typeof availableSettings>) {
     '<section class="panel settings-list" aria-label="หมวดตั้งค่าเว็บไซต์">' + settings.map(setting =>
       '<a class="settings-link" href="#' + setting.name + '"><span class="settings-icon">' + icon(setting.icon) + '</span>' +
       '<div class="settings-copy"><h2>' + setting.title + '</h2><p>' + setting.description + '</p></div>' +
-      '<span class="settings-action">' + (setting.canManage ? 'จัดการ' : 'เปิดดู') + icon('arrow') + '</span></a>').join('') + '</section>'
+      '<span class="settings-action">' + (setting.canManage ? 'จัดการ' : 'เปิดดู') + icon('arrow') + '</span></a>').join('') +
+    (management?.users ? '<a class="settings-link" href="#organization"><span class="settings-icon">' + icon('accounts') + '</span>' +
+      '<div class="settings-copy"><h2>' + organizationLabel + '</h2><p>กำหนดสิทธิ์เข้าถึงหน้าและการจัดการข้อมูลตามตำแหน่ง</p></div>' +
+      '<span class="settings-action">จัดการ' + icon('arrow') + '</span></a>' : '') + '</section>'
 }
 
 async function renderOverview(isCurrent: () => boolean) {
@@ -270,7 +282,9 @@ function showDialog(title: string, meta: string) {
   dialogVersion++
   $('#dialog-title').textContent = title
   $('#dialog-meta').textContent = meta
-  $('#dialog-body').innerHTML = ''
+  const body = $('#dialog-body')
+  body.replaceChildren()
+  body.scrollTop = 0
   $<HTMLButtonElement>('.x', dialog).disabled = false
   if (!dialog.open) dialog.showModal()
   return dialogVersion
@@ -379,9 +393,11 @@ function cohortOptions(model: CatalogEntry, rows: RecordData[]): RelationOption[
   })
 }
 
+const personnelProfileLabel = (model: CatalogEntry) => model.canManagePersonnel ? 'แก้ไขโปรไฟล์เว็บไซต์และสิทธิ์' : 'แก้ไขโปรไฟล์เว็บไซต์'
+
 function openEditor(model: CatalogEntry, row: RecordData | null, refresh: () => Promise<void>) {
-  if (model.name === 'Person' && model.personnelForm && !row) return openPersonnelEditor(undefined, refresh)
-  const title = model.name === 'Person' && model.personnelForm && row ? 'แก้ไขโปรไฟล์เว็บไซต์' : row ? 'แก้ไขรายการ' : 'เพิ่มรายการ'
+  if (model.name === 'Person' && model.personnelForm && !row) return openPersonnelEditor(model, undefined, refresh)
+  const title = model.name === 'Person' && model.personnelForm && row ? personnelProfileLabel(model) : row ? 'แก้ไขรายการ' : 'เพิ่มรายการ'
   const token = showDialog(title, model.label)
   return renderEditor(model, row, {
     outlet: $('#dialog-body'),
@@ -391,10 +407,11 @@ function openEditor(model: CatalogEntry, row: RecordData | null, refresh: () => 
   })
 }
 
-function openPersonnelEditor(id: string | undefined, refresh: () => Promise<void>) {
+function openPersonnelEditor(model: CatalogEntry, id: string | undefined, refresh: () => Promise<void>) {
   const token = showDialog(id ? 'แก้ไขข้อมูลบุคลากร' : 'เพิ่มบุคลากร', '')
   return renderPersonnelEditor({
     outlet: $('#dialog-body'), api, id,
+    assignment: !id && model.canManagePersonnel ? { linkAccount: Boolean(management?.users) } : undefined,
     active: () => token === dialogVersion && dialog.open,
     cancel: () => dialog.close(),
     saved: async code => {
@@ -407,9 +424,11 @@ function openPersonnelEditor(id: string | undefined, refresh: () => Promise<void
 
 async function renderEditor(model: CatalogEntry, row: RecordData | null, { outlet, active, cancel, saved }: EditorTarget) {
   const editing = !!row
+  const personnel = model.name === 'Person' && model.canManagePersonnel
+  const linkAccount = personnel && !!management?.users
   const fields = model.fields.filter(field => {
     const restriction = permissionForField(model.name, field.name)
-    return !(field.id && (editing || field.generated || model.name === 'CompanyProfile')) &&
+    return !(field.id && (editing || field.generated || model.name === 'CompanyProfile')) && !(field.name === 'positionId' && model.name === 'Person' && !personnel) &&
       !(restriction === 'publish' && model.canPublish === false || restriction === 'approve' && model.canApprove === false)
   })
   const personField = model.name === 'InternshipCohortMember' ? fields.find(field => field.name === 'personId' && field.relation === 'Person') : undefined
@@ -417,7 +436,7 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
   let personLoadFailed = false
   const known = fields.filter(field => field.relation && catalog.some(target => target.name === field.relation))
   outlet.innerHTML = '<div class="message" role="status">กำลังเตรียมแบบฟอร์ม</div>' + skeleton()
-  const choices = new Map(await Promise.all(known.map(async (field): Promise<[string, RelationOption[]]> => {
+  const related = Promise.all(known.map(async (field): Promise<[string, RelationOption[]]> => {
     try {
       const target = catalog.find(target => target.name === field.relation)
       if (!target) return [field.name, []]
@@ -440,7 +459,14 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
       if (field === personField) personLoadFailed = true
       return [field.name, []]
     }
-  })))
+  }))
+  let organization: Organization | null
+  try { organization = personnel ? await api<Organization>('/api/manage/organization') : null }
+  catch (error) {
+    if (active()) noticeError(outlet, error, () => renderEditor(model, row, { outlet, active, cancel, saved }))
+    return
+  }
+  const choices = new Map(await related)
   if (!active()) return
   const fieldMarkup = (field: CatalogField, index: number) => {
     const key = field.name
@@ -453,6 +479,7 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
         people.length ? '' : 'ยังไม่มีรายชื่อบุคลากร'
       return personSelect(field, value, people, notice, !!personModel && !personLoadFailed && !people.length)
     }
+    if (key === 'positionId' && organization) return personnelPositionField(organization, value, Boolean(row?.legacyStaff))
     if (field.type === 'Bytes') return filePicker(field, value ? format(value, field) : '')
     const required = field.required && !field.allowEmpty ? ' required' : ''
     const name = ' name="' + key + '" id="field-' + key + '"'
@@ -484,6 +511,7 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
   }
   const saveText = editing ? 'บันทึกแก้ไข' : 'บันทึก'
   outlet.innerHTML = '<form class="record-editor"><div class="fields">' + fields.map(fieldMarkup).join('') +
+    (linkAccount ? personnelAccountField(row?.accountEmail) : '') +
     '</div><div class="form-error" role="alert"></div><div class="dialog-actions">' +
     actionButton('close', 'ยกเลิก', { attributes: 'data-cancel' }) +
     actionButton('clear', 'ล้างข้อมูล', { attributes: 'data-clear' }) +
@@ -491,6 +519,7 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
   const form = $<HTMLFormElement>('.record-editor', outlet)
   installFilePickers(form)
   if (personField) installPersonSelect(form, personField, choices.get(personField.name) ?? [])
+  const updatePositionHint = installPersonnelPositionHint(form)
   const cancelButton = $<HTMLButtonElement>('[data-cancel]', form)
   const clearButton = $<HTMLButtonElement>('[data-clear]', form)
   const focusFirstField = () => form.querySelector<HTMLElement>('input:not([type=checkbox]),select,textarea')?.focus()
@@ -505,6 +534,9 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
         input.value = field.default == null ? '' : String(field.default)
       }
     }
+    const email = form.elements.namedItem('accountEmail')
+    if (email instanceof HTMLInputElement) email.value = ''
+    updatePositionHint()
     $('.form-error', form).textContent = ''
     focusFirstField()
     notify('ล้างข้อมูลในแบบฟอร์มแล้ว', 'records')
@@ -530,6 +562,7 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
         const input = form.elements.namedItem(field.name)
         if (!(input instanceof HTMLInputElement || input instanceof HTMLSelectElement || input instanceof HTMLTextAreaElement)) continue
         let value: unknown = input.value
+        if (field.name === 'positionId' && input.value === unassignedLegacy) continue
         if (field.type === 'Boolean') value = input instanceof HTMLInputElement && input.checked
         if (field.type === 'Bytes') {
           const file = input instanceof HTMLInputElement ? input.files?.[0] : undefined
@@ -559,8 +592,13 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
         }
         const previous = row?.[field.name]
         if (editing && field.type === 'DateTime' && input.value === localInput(previous)) continue
-        if (editing && JSON.stringify(value) === JSON.stringify(previous)) continue
+        if (editing && JSON.stringify(value) === JSON.stringify(previous) && !(field.name === 'positionId' && row.legacyStaff && value === null)) continue
         data[field.name] = value
+      }
+      const email = form.elements.namedItem('accountEmail')
+      if (email instanceof HTMLInputElement) {
+        const value = email.value.trim().toLowerCase() || null
+        if (value !== (row?.accountEmail ?? null)) data.accountEmail = value
       }
       if (editing && !Object.keys(data).length) { notify('ยังไม่มีข้อมูลที่เปลี่ยน', 'records'); return }
       await api(pathFor(model.name, row && getId(model, row)), editing ? 'PATCH' : 'POST', data)
@@ -612,7 +650,11 @@ function recordDetails(model: CatalogEntry, row: RecordData) {
   const extra: { name: string; label: string; type?: string }[] = row.updatedAt ? [{ name: 'updatedAt', label: 'แก้ไขล่าสุด', type: 'DateTime' }] : []
   if (row.statusChangedAt) extra.push({ name: 'statusChangedAt', label: 'วันเปลี่ยนสถานะ', type: 'DateTime' })
   if (model.name === 'AdminSession') extra.unshift({ name: 'id', label: 'รหัสรายการ' })
-  if (model.name === 'Person' && row.personnelCode) extra.unshift({ name: 'personnelCode', label: 'รหัสบุคลากร' })
+  if (model.name === 'Person') {
+    if (row.personnelCode) extra.unshift({ name: 'personnelCode', label: 'รหัสบุคลากร' })
+    extra.push({ name: 'suspendedAt', label: 'สถานะหน้าที่' })
+    if (model.canManagePersonnel) extra.push({ name: 'accountEmail', label: 'อีเมลบัญชีหลังบ้าน' })
+  }
   const identifier = model.fields.find(field => field.id)
   const hasRecordCode = model.fields.some(field => field.name === 'recordCode')
   const fields = hasRecordCode ? model.fields.filter(field => !field.id) : model.fields
@@ -623,9 +665,28 @@ function recordDetails(model: CatalogEntry, row: RecordData) {
       ? '<img class="file-record-image" width="160" height="108" loading="lazy" decoding="async" alt="' +
         esc(field.name === 'logoData' && row.logoAlt || 'รูปที่บันทึกไว้ · ' + field.label) + '" src="' +
         esc(pathFor(model.name, getId(model, row)) + '/files/' + encode(field.name)) + '">' : ''
+    const text = field.name === 'positionId' && model.name === 'Person' ? personnelPosition(row) :
+      field.name === 'suspendedAt' && model.name === 'Person' ? (value ? 'ระงับหน้าที่ · ' + display.formatDate(String(value)) : 'ปฏิบัติหน้าที่') : format(value, field, true)
     return '<div' + (field.type === 'Json' || model.name === 'CompanyProfile' && ['summary', 'description', 'contactAddress'].includes(field.name) ? ' class="full"' : '') +
-      '><dt>' + esc(field.label) + '</dt><dd>' + esc(format(value, field, true)) + photo + '</dd></div>'
+      '><dt>' + esc(field.label) + '</dt><dd>' + esc(text) + photo + '</dd></div>'
   }).join('') + '</dl>'
+}
+
+function personnelPosition(row: RecordData) {
+  return row.positionLabel || (row.legacyStaff ? 'ทีมงานเดิม · รอจัดตำแหน่ง' : '—')
+}
+
+function dutyDialog(model: CatalogEntry, row: RecordData, refresh: () => Promise<void>) {
+  const suspend = !row.suspendedAt
+  const title = suspend ? 'ระงับหน้าที่' : 'คืนหน้าที่'
+  const description = suspend ? 'รายชื่อจะถูกซ่อนจากส่วนทีมงานและบัญชีที่ผูกไว้จะถูกตัดสิทธิ์เข้าหลังบ้าน' :
+    'บุคลากรจะกลับสู่สถานะปฏิบัติหน้าที่ บัญชีที่ผูกไว้สามารถเข้าสู่ระบบใหม่ตามสิทธิ์ของตำแหน่ง'
+  formDialog({ api, dialog, showDialog, notify }, title, String(row[model.title] ?? ''),
+    '<p class="full">' + description + '</p>', 'ยืนยัน' + title, async () => {
+      await api('/api/manage/personnel-duty', 'PATCH', { id: getId(model, row), revision: row.dutyRevision ?? null, suspended: suspend })
+      notify(suspend ? 'ระงับหน้าที่แล้ว' : 'คืนหน้าที่แล้ว', 'records')
+      await refresh()
+    })
 }
 
 async function details(model: CatalogEntry, id: string, refresh: () => Promise<void>) {
@@ -640,10 +701,12 @@ async function details(model: CatalogEntry, id: string, refresh: () => Promise<v
     outlet.innerHTML = recordDetails(model, row) + '<div class="dialog-actions">' +
       (model.canDelete ? actionButton('trash', 'ลบ', { attributes: 'data-remove' }) : '') +
       (personnel ? actionButton('personnel-work', 'ข้อมูลบุคลากร', { attributes: 'data-personnel-edit' }) : '') +
-      (model.canEdit ? actionButton('edit', personnel ? 'แก้ไขโปรไฟล์เว็บไซต์' : 'แก้ไข', { className: 'primary', attributes: 'data-edit' }) : '') + '</div>'
+      (model.canManagePersonnel ? actionButton(row.suspendedAt ? 'clear' : 'revoke', row.suspendedAt ? 'คืนหน้าที่' : 'ระงับหน้าที่', { attributes: 'data-duty' }) : '') +
+      (model.canEdit ? actionButton('edit', personnel ? personnelProfileLabel(model) : 'แก้ไข', { className: 'primary', attributes: 'data-edit' }) : '') + '</div>'
     if (model.canEdit) $('[data-edit]', outlet).onclick = () => openEditor(model, row, refresh)
-    if (personnel) $('[data-personnel-edit]', outlet).onclick = () => openPersonnelEditor(id, refresh)
+    if (personnel) $('[data-personnel-edit]', outlet).onclick = () => openPersonnelEditor(model, id, refresh)
     if (model.canDelete) $('[data-remove]', outlet).onclick = () => removeDialog(model, row, refresh)
+    if (model.canManagePersonnel) $('[data-duty]', outlet).onclick = () => dutyDialog(model, row, refresh)
   } catch (error) { if (token === dialogVersion && dialog.open) noticeError(outlet, error, () => details(model, id, refresh)) }
 }
 
@@ -756,7 +819,10 @@ async function renderRecords(model: CatalogEntry, isCurrent: () => boolean) {
       rows.innerHTML = result.rows.length ? table(result.rows.map((row, index) => {
         const button = (image: string, label: string, action: string, className = '') =>
           actionButton(image, label, { iconOnly: true, className, attributes: 'data-row="' + index + '" data-row-action="' + action + '"' })
-        return '<tr>' + columns.map(field => '<td>' + esc(format(row[field.name], field)) + '</td>').join('') +
+        return '<tr>' + columns.map(field => {
+          if (model.name !== 'Person' || field.name !== 'positionId') return '<td>' + esc(format(row[field.name], field)) + '</td>'
+          return '<td>' + esc(personnelPosition(row)) + (row.suspendedAt ? ' <span class="users-status" data-status="suspended">ระงับหน้าที่</span>' : '') + '</td>'
+        }).join('') +
           '<td><div class="row-actions">' + button('eye', 'ดูรายละเอียด', 'details') +
           (model.canEdit ? button('edit', 'แก้ไข', 'edit') : '') +
           (model.canDelete ? button('trash', 'ลบ', 'remove', 'remove-action') : '') + '</div></td></tr>'
@@ -798,7 +864,15 @@ async function renderRecords(model: CatalogEntry, isCurrent: () => boolean) {
 async function render() {
   const version = ++viewVersion
   const isCurrent = () => version === viewVersion
-  const active = location.hash.slice(1) || 'overview'
+  const recovery = location.hash.match(/^#reset-password\/([A-Za-z0-9_-]{43})$/)
+  if (recovery) {
+    resetToken = recovery[1]
+    history.replaceState(null, '', location.pathname + '#reset-password')
+  }
+  const route = location.hash.slice(1) || 'overview'
+  const active = route === 'login' && role ? 'overview' : route
+  const recoveryPage = active === 'reset-password' || active === 'forgot-password'
+  if (active !== 'reset-password') resetToken = ''
   const notice = authNotice
   authNotice = undefined
   releaseSettings?.()
@@ -809,10 +883,11 @@ async function render() {
   for (const disclosure of toolbarMenus) disclosure.open = false
   toolbarSearch.hidden = true
   main.setAttribute('aria-busy', 'true')
-  document.body.classList.toggle('account-mode', !role)
+  document.body.classList.toggle('account-mode', !role || recoveryPage)
   try {
-    if (!role) {
-      renderAccount(main, { session, mode: active, esc, api, ready: applySession, logout, authNotice: notice })
+    if (!role || recoveryPage) {
+      renderAccount(main, { session, mode: active, esc, api, ready: applySession, logout, authNotice: notice, resetToken, resetDone, afterReset })
+      resetDone = false
       return
     }
     if (active === 'overview') {
@@ -821,10 +896,22 @@ async function render() {
     }
     if (active === 'website-settings') {
       const settings = availableSettings()
-      if (settings.length) {
+      if (settings.length || management?.users) {
         updateLocation(active, settingsLabel, 'เว็บไซต์')
         return renderWebsiteSettings(settings)
       }
+    }
+    if (active === 'organization' && management?.users) {
+      updateLocation(active, organizationLabel, 'ตั้งค่าเว็บไซต์')
+      return await renderOrganization(main, { api, dialog, showDialog, notify: message => notify(message, 'accounts') })
+    }
+    if (active === 'profile' && session.account) {
+      updateLocation(active, profileLabel, '')
+      return await renderPersonalProfile(main, api, profile => {
+        if (session.account?.email !== profile.email) return
+        session.account = { ...session.account, firstName: profile.firstName, lastName: profile.lastName, avatarUrl: profile.avatarUrl }
+        updateAccount()
+      })
     }
     if (active === 'management-reports' && management?.reports) {
       updateLocation(active, managementLabels.reports, 'จัดการระบบ')
@@ -838,6 +925,7 @@ async function render() {
       updateLocation(active, managementLabels.settings, 'Workspace')
       releaseSettings = renderSystemSettings(main, {
         api, admin: !!management.users, company: catalog.some(model => model.name === 'CompanyProfile'),
+        canWrite: management.settingsWrite,
         preferences: display.preferences, save: savePreferences, subscribe: display.subscribe,
         selectAppearance: patch => savePreferences(patch, true), notify,
       })
@@ -890,7 +978,7 @@ async function applySession(next: Session) {
         display.remember()
       }
     } catch (error) { notify(messageOf(error)) }
-    display.quickChange(patch => { void savePreferences(patch).catch(error => notify(messageOf(error))) })
+    if (management.settingsWrite) display.quickChange(patch => { void savePreferences(patch).catch(error => notify(messageOf(error))) })
   }
   const website = next.dataSource === 'website'
   for (const label of document.querySelectorAll('[data-environment]')) {
@@ -914,6 +1002,12 @@ async function init() {
   showAccountLoading(main)
   try { await applySession(await api<Session>('/api/session')) }
   catch (error) { main.setAttribute('aria-busy', 'false'); noticeError(main, error, init) }
+}
+
+async function afterReset() {
+  resetDone = true
+  history.replaceState(null, '', location.pathname + '#login')
+  await applySession({ ...session, role: null, account: null, onboarding: false })
 }
 
 async function logout() {
