@@ -10,7 +10,7 @@ import type { AuthOptions } from './auth.ts'
 import type { RecordData } from './ui/contracts.ts'
 
 test('Google URL uses the exact local callback, PKCE and OpenID scope', () => {
-  const origin = 'http://127.0.0.1:4338'
+  const origin = 'http://127.0.0.1:10003'
   const config = configuredAuth({ MEPT_GOOGLE_ID: 'test-client', MEPT_GOOGLE_SECRET: 'test-secret' })
   assert.ok(config.google)
   const url = new URL(config.google(origin).start('test-state', 'test-nonce', 'test-verifier'))
@@ -23,7 +23,7 @@ test('Google URL uses the exact local callback, PKCE and OpenID scope', () => {
 })
 
 test('Google credentials support the existing AUTH names and prefer a complete pair', () => {
-  const origin = 'http://127.0.0.1:4338'
+  const origin = 'http://127.0.0.1:10003'
   const auth = { AUTH_GOOGLE_ID: 'existing-client', AUTH_GOOGLE_SECRET: 'existing-secret' }
   const clientId = (env: NodeJS.ProcessEnv) => new URL(configuredAuth(env).google!(origin).start('state', 'nonce', 'verifier'))
     .searchParams.get('client_id')
@@ -166,7 +166,7 @@ test('local .env supplies Google credentials without importing unrelated setting
   const directory = await mkdtemp(join(tmpdir(), 'mept-google-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const googleEnvFile = join(directory, '.env')
-  const origin = 'http://127.0.0.1:4338'
+  const origin = 'http://127.0.0.1:10003'
 
   assert.equal(configuredAuth({}, { googleEnvFile }).google, null)
   await writeFile(googleEnvFile, 'AUTH_GOOGLE_ID="file-client"\nAUTH_GOOGLE_SECRET=file-secret\nADMIN_EMAIL=file@example.test\n')
