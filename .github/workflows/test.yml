@@ -40,7 +40,7 @@ jobs:
           persist-credentials: false
       - run: cp .env.auth.example .env.auth
       - run: docker compose up --build --detach --wait --wait-timeout 300
-      - run: curl --fail --silent --show-error --output /dev/null http://127.0.0.1:4338/
+      - run: curl --fail --silent --show-error --output /dev/null http://127.0.0.1:10003/
       - if: failure()
         run: docker compose logs
       - if: always()

@@ -19,7 +19,7 @@ Google เลือกคู่ `MEPT_GOOGLE_*` ก่อน `AUTH_GOOGLE_*` จ
 | ตัวแปร | ใช้สำหรับ |
 |---|---|
 | ADMIN_EMAIL | ผู้ดูแลสูงสุดที่สงวนไว้ |
-| AUTH_GOOGLE_ID และ AUTH_GOOGLE_SECRET หรือ MEPT_GOOGLE_ID และ MEPT_GOOGLE_SECRET | OAuth client ของ Google สำหรับเครื่องทดสอบ ลงทะเบียน redirect URI ตรงกับ http://localhost:4338/api/auth/google/callback (ถ้าเข้าผ่าน `127.0.0.1` ให้ลงทะเบียน http://127.0.0.1:4338/api/auth/google/callback ด้วย) |
+| AUTH_GOOGLE_ID และ AUTH_GOOGLE_SECRET หรือ MEPT_GOOGLE_ID และ MEPT_GOOGLE_SECRET | OAuth client ของ Google สำหรับเครื่องทดสอบ ลงทะเบียน redirect URI ตรงกับ http://localhost:10003/api/auth/google/callback (ถ้าเข้าผ่าน `127.0.0.1` ให้ลงทะเบียน http://127.0.0.1:10003/api/auth/google/callback ด้วย) |
 | MEPT_OWNER_TEMP_PASSWORD | รหัสเริ่มต้นที่เจ้าของกำหนดเองสำหรับทดสอบเข้าเป็นผู้ดูแลสูงสุด ใช้ตั้งครั้งแรกเท่านั้น ความยาว 15–128 ตัวอักษร |
 | MEPT_SHARED_ACCOUNTS | ตั้ง `1` เพื่อใช้บัญชีกลางใน `DATABASE_URL` ต้องมีบัญชีผู้ดูแลสูงสุดที่อนุมัติแล้วตรงกับ `ADMIN_EMAIL` |
 | MEPT_SMTP_HOST, MEPT_SMTP_USER, MEPT_SMTP_PASS | เซิร์ฟเวอร์และข้อมูลยืนยันสำหรับส่งอีเมลทดสอบ |

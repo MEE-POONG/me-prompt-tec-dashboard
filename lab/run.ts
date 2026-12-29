@@ -13,7 +13,7 @@ try {
   if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error
 }
 
-const port = Number(process.env.MEPT_PORT || 4338)
+const port = Number(process.env.MEPT_PORT || 10003)
 const host = process.env.MEPT_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1'
 const testMode = process.argv.includes('--test')
 const connectionUrl = process.env.MEPT_TEST_DATABASE_URL?.trim() || undefined
