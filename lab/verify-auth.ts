@@ -34,6 +34,51 @@ test('Google credentials support the existing AUTH names and prefer a complete p
   assert.equal(configuredAuth({ AUTH_GOOGLE_ID: 'client', MEPT_GOOGLE_SECRET: 'unrelated-secret' }).google, null)
 })
 
+test('website edits and AI Express edits use their configured MongoDB databases', async t => {
+  const temporary = await startDatabase()
+  let database: Awaited<ReturnType<typeof startDatabase>> | undefined
+  let app: Awaited<ReturnType<typeof startApp>> | undefined
+  t.after(async () => {
+    try { await app?.stop() }
+    finally {
+      try { await database?.stop() }
+      finally { await temporary.stop() }
+    }
+  })
+  const websiteUrl = temporary.url.replace('/mongoDBTEST', '/website_sync')
+  const aiExpressUrl = temporary.url.replace('/mongoDBTEST', '/ai_express_sync')
+  database = await startDatabase({ connectionUrl: temporary.url, websiteUrl, aiExpressUrl })
+  await assert.rejects(startApp(database, { fixtureRoles: true }), /ต้องใช้บัญชีหลังบ้าน/)
+  const email = 'website-sync@example.test'
+  const password = 'Website-test-bootstrap'
+  const server = app = await startApp(database, { authOptions: { ownerEmail: email, ownerTemporaryPassword: password } })
+  let cookie = ''
+  async function post(path: string, data: unknown, status: number) {
+    const response = await fetch(server.url + path, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-MEPT-Lab': '1' },
+      body: JSON.stringify(data),
+    })
+    const next = response.headers.getSetCookie().at(-1)?.split(';')[0]
+    if (next) cookie = next
+    assert.equal(response.status, status, path)
+    return response.json()
+  }
+  await post('/api/account/login', { email, password }, 200)
+  const session = await post('/api/account/setup', { firstName: 'Web', lastName: 'Editor', password: 'Editor-sync-2026' }, 200)
+  assert.equal(session.dataSource, 'website')
+  await post('/api/examples', {}, 404)
+  await post('/api/records/WebsiteContent', { key: 'story.start', th: 'ข้อมูลเว็บไซต์' }, 201)
+  await post('/api/records/AiExpressSoftware', { title: 'Sync tool', repo: 'test/sync-tool', sequence: 1 }, 201)
+
+  assert.equal(await database.authClient.backofficeAccount.count({ where: { email } }), 1)
+  assert.equal(await database.client.backofficeAccount.count({ where: { email } }), 0)
+  assert.match(JSON.stringify(await database.client.$runCommandRaw({ count: 'website_content' })), /"n":1/)
+  assert.match(JSON.stringify(await database.authClient.$runCommandRaw({ count: 'website_content' })), /"n":0/)
+  assert.match(JSON.stringify(await database.aiExpressClient.$runCommandRaw({ count: 'ai_express_software' })), /"n":1/)
+  assert.match(JSON.stringify(await database.client.$runCommandRaw({ count: 'ai_express_software' })), /"n":0/)
+})
+
 test('local .env supplies Google credentials without importing unrelated settings', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'mept-google-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
@@ -61,10 +106,11 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
   const owner = 'owner@example.test'
   const applicant = 'member@example.test'
   const googleApplicant = 'google-user@example.test'
+  const outsideEmail = 'outside@example.test'
   const expiredApplicant = 'expired@example.test'
   const mailFailure = 'retry@example.test'
   const blockedMail = 'blocked@example.test'
-  const password = 'Example-test-long-password'
+  const password = 'Setup-Q8'
   const ownerTemp = 'Example-bootstrap-password'
   const deliveries = new Map<string, string>()
   let rejects = true
@@ -76,7 +122,7 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     ['owner-other-sub', { email: owner, subject: 'owner-2', authoritative: true }],
     ['member', { email: googleApplicant, subject: 'member-1', authoritative: true }],
     ['third-party', { email: googleApplicant, subject: 'member-1', authoritative: false }],
-    ['outsider', { email: 'outside@example.test', subject: 'none-1', authoritative: true }],
+    ['outsider', { email: outsideEmail, subject: 'none-1', authoritative: true }],
   ])
   const server = app = await startApp(database, { authOptions: {
     ownerEmail: owner, ownerTemporaryPassword: ownerTemp,
@@ -126,8 +172,8 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
   async function callback(browser: ReturnType<typeof client>, ticket: string, code: string) {
     return browser.call('/api/auth/google/callback?code=' + code + '&state=' + ticket, 'GET', undefined, 303)
   }
-  async function begin(browser: ReturnType<typeof client>) {
-    const url = new URL(await browser.call('/api/admin/auth/google', 'GET', undefined, 302))
+  async function begin(browser: ReturnType<typeof client>, path = '/api/admin/auth/google') {
+    const url = new URL(await browser.call(path, 'GET', undefined, 302))
     assert.equal(url.hostname, 'accounts.google.com')
     assert.equal(url.searchParams.get('redirect_uri'), server.url + '/api/auth/google/callback')
     const state = url.searchParams.get('state')
@@ -164,6 +210,8 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     assert.equal(await callback(admin, ticket, 'owner'), '/?auth=google')
     await admin.call('/api/account/requests', 'GET', undefined, 403)
     await admin.call('/api/account/setup', 'POST', { firstName: 'a', lastName: '', password }, 422)
+    await admin.call('/api/account/setup', 'POST', { firstName: 'a', lastName: 'b', password: password.slice(1) }, 422)
+    await admin.call('/api/account/setup', 'POST', { firstName: 'a', lastName: 'b', password: 'a'.repeat(129) }, 422)
     await admin.call('/api/account/setup', 'POST', { firstName: 'a', lastName: 'b', password: ownerTemp }, 422)
     assert.equal((await onboard(admin, 'ผู้ดูแล', 'ทดสอบ')).role, 'admin')
     await byPassword.call('/api/catalog', 'GET', undefined, 401)
@@ -215,7 +263,11 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
   await t.test('Google works for approved members only and respects first-login and permissions', async () => {
     await signup(pending, googleApplicant)
     assert.equal(await google(googleMember, 'member'), '/?auth=google')
-    assert.equal(await google(googleMember, 'outsider'), '/?auth=google')
+    const outsider = client()
+    assert.equal(await google(outsider, 'outsider'), '/?auth=google-request#request')
+    await outsider.call('/api/catalog', 'GET', undefined, 401)
+    assert.equal(await database.client.backofficeAccount.findUnique({ where: { email: outsideEmail } }), null)
+    assert.equal(await google(outsider, 'invalid-token'), '/?auth=google')
     await googleMember.call('/api/catalog', 'GET', undefined, 401)
     await admin.call('/api/account/requests', 'POST', { email: googleApplicant, role: 'editor' })
     assert.equal(await google(googleMember, 'third-party'), '/?auth=google')
@@ -227,6 +279,30 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     assert.equal(await google(nextVisit, 'member'), '/')
     assert.equal((await nextVisit.call('/api/session')).onboarding, false)
     await nextVisit.call('/api/records/Project', 'POST', { slug: 'editor-test', title: 'จัดการเนื้อหา' }, 201)
+  })
+
+  await t.test('an explicit Google access request creates one pending account without starting a session', async () => {
+    const requester = client()
+    const startRequest = () => begin(requester, '/api/account/request/google')
+    const ticket = await startRequest()
+    assert.equal(await callback(pending, ticket, 'outsider'), '/?auth=google')
+    assert.equal(await callback(requester, ticket, 'invalid-token'), '/?auth=google-request-failed#request')
+    assert.equal(await database.client.backofficeAccount.findUnique({ where: { email: outsideEmail } }), null)
+
+    const applicationTicket = await startRequest()
+    assert.equal(await callback(requester, applicationTicket, 'outsider'), '/?auth=google-request-sent#request')
+    assert.equal(await callback(requester, applicationTicket, 'outsider'), '/?auth=google')
+    await requester.call('/api/catalog', 'GET', undefined, 401)
+    assert.equal(await google(requester, 'outsider'), '/?auth=google')
+    assert.equal(await callback(requester, await startRequest(), 'outsider'), '/?auth=google-request-sent#request')
+    assert.equal(await database.client.backofficeAccount.count({ where: { email: outsideEmail, status: 'pending' } }), 1)
+    assert.equal(deliveries.has(outsideEmail), false)
+
+    const queue = await admin.call('/api/account/requests?status=pending')
+    assert.ok(queue.rows.some((row: RecordData) => row.email === outsideEmail && row.status === 'pending'))
+    await admin.call('/api/account/requests', 'POST', { email: outsideEmail, role: 'viewer' })
+    assert.equal(await google(requester, 'outsider'), '/')
+    assert.equal((await requester.call('/api/session')).onboarding, true)
   })
   await t.test('expired temporary password is rejected and resend rotates it', async () => {
     await signup(pending, expiredApplicant)

@@ -1,9 +1,21 @@
+export const maxFileBytes = 5 * 1024 * 1024
+export const fileLimitLabel = maxFileBytes / (1024 * 1024) + ' MB'
+export const googleRequestPath = '/api/account/request/google'
+export const googleNotices = {
+  loginFailed: 'google',
+  requestNeeded: 'google-request',
+  requestFailed: 'google-request-failed',
+  requestSent: 'google-request-sent',
+} as const
+export type GoogleNotice = (typeof googleNotices)[keyof typeof googleNotices]
+
 export type Role = 'admin' | 'editor' | 'viewer'
 export type Session = {
   role: Role | null
   onboarding: boolean
   account: { email: string; firstName: string; lastName: string } | null
   googleEnabled: boolean
+  dataSource?: 'test' | 'website'
 }
 
 export type AccountRequest = {

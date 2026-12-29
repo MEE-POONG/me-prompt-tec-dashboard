@@ -1,0 +1,107 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" source(none);
+
+.file-field {
+  @apply grid min-w-0 gap-[.4rem];
+  container: file-picker / inline-size;
+}
+
+.file-picker {
+  @apply relative flex min-w-0 items-center rounded-[12px] border border-dashed;
+  border-color: var(--control-stroke);
+  background: linear-gradient(110deg, #f3f8ff, var(--surface));
+}
+
+.file-picker[data-selected] {
+  @apply border-solid;
+  border-color: var(--stroke);
+  background: #f8fbff;
+}
+
+.file-picker:hover, .file-picker.is-dragging {
+  border-color: var(--blue);
+  background: var(--paper);
+}
+
+.file-picker.is-dragging {
+  @apply border-solid;
+  box-shadow: 0 0 0 3px var(--surface-tint);
+}
+
+.file-picker[data-invalid] {
+  border-color: var(--danger);
+  background: var(--danger-tint);
+}
+
+.file-picker[data-invalid] [data-file-meta] { color: var(--danger); }
+.file-picker [hidden] { @apply hidden; }
+.fields .file-picker-input { @apply sr-only; }
+
+.fields .file-picker-target {
+  @apply grid min-h-[84px] min-w-0 flex-1 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-[.85rem] px-[.85rem] py-[.72rem];
+  border-radius: inherit;
+}
+
+.file-picker-input:focus-visible + .file-picker-target {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.file-picker-input:disabled + .file-picker-target { @apply cursor-wait opacity-65; }
+
+.file-picker-visual {
+  @apply grid size-[3.45rem] place-items-center overflow-hidden rounded-[9px];
+  background: var(--surface-tint);
+  color: var(--blue);
+}
+
+.file-picker-visual .icon { @apply block size-[1.45rem]; }
+
+.file-picker[data-image-preview] .file-picker-visual {
+  @apply w-[5.75rem] border;
+  background: var(--surface);
+  border-color: var(--stroke);
+}
+
+.file-picker-visual canvas { @apply block size-full object-contain; }
+.file-picker-copy { @apply grid min-w-0 gap-[.12rem]; overflow-wrap: anywhere; }
+.file-picker-copy strong { @apply font-bold; }
+.file-picker-copy small { @apply text-[.84rem]; }
+
+.file-picker-action {
+  @apply justify-self-start whitespace-nowrap rounded-lg border px-[.73rem] py-[.48rem] text-[.9rem] font-bold;
+  border-color: var(--stroke);
+  background: var(--surface);
+  color: var(--blue);
+}
+
+.file-picker-target:hover .file-picker-action, .file-picker-input:focus-visible + .file-picker-target .file-picker-action {
+  border-color: var(--blue);
+  background: var(--surface-tint);
+}
+
+.file-picker-remove {
+  @apply me-[.72rem] size-[42px] flex-none p-0;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.file-record-image {
+  @apply mt-2 block max-w-full rounded-lg border object-contain;
+  border-color: var(--stroke);
+  background: var(--surface);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .file-picker, .file-picker-action {
+    @apply transition-[background-color,border-color,box-shadow] duration-150;
+  }
+}
+
+@container file-picker (max-width: 30rem) {
+  .fields .file-picker-target { @apply grid-cols-[auto_minmax(0,1fr)] gap-x-[.64rem] gap-y-[.45rem] p-[.65rem]; }
+  .file-picker-visual { @apply row-span-2 size-[2.85rem]; }
+  .file-picker[data-image-preview] .file-picker-visual { @apply w-[3.6rem]; }
+  .file-picker-action { @apply col-start-2; }
+  .file-picker-remove { @apply me-2; }
+}

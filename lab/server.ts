@@ -5,18 +5,27 @@ import { createCatalog, type Model } from './catalog.ts'
 import { createAccountAuth, type AuthOptions } from './auth.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
-import type { CatalogField, RecordData, Role } from './ui/contracts.ts'
+import { rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
+import { fileLimitLabel, maxFileBytes, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
 
 const assets: Record<string, [file: string, mime: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/account-ui.js': ['../../dist/ui/account-ui.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['../../dist/ui/app.js', 'text/javascript; charset=utf-8'],
+  '/contracts.js': ['../../dist/ui/contracts.js', 'text/javascript; charset=utf-8'],
   '/dom.js': ['../../dist/ui/dom.js', 'text/javascript; charset=utf-8'],
+  '/file-picker.css': ['../../dist/ui/file-picker.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 }
 const categories = ['เว็บไซต์', 'ฝึกงาน', 'AI Express']
 const dbNames = (name: string) => name[0].toLowerCase() + name.slice(1)
 const isObject = (value: unknown): value is RecordData => value !== null && typeof value === 'object' && !Array.isArray(value)
+const defaultBodyLimit = 3_050_000
+const maxFileBase64Length = Math.ceil(maxFileBytes / 3) * 4
+const fileBodyLimit = maxFileBase64Length + 256 * 1024
+const imageModels = new Set(['CompanyProfile', 'ProjectImage', 'AiExpressPrompt'])
+const imageFilename = /\.(?:avif|bmp|gif|heic|heif|ico|jpe?g|png|svg|tiff?|webp)$/i
+type BinaryInput = { bytes: Uint8Array; filename: string; mimeType: string }
 
 class HttpError extends Error {
   readonly status: number
@@ -40,11 +49,21 @@ function convert(field: CatalogField, value: unknown) {
     return value
   }
   if (field.type === 'Json') return value
-  if (typeof value !== 'string') return invalid('ต้องเป็นข้อความ')
   if (field.type === 'Bytes') {
-    if (value.length > 2796204 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) invalid('ต้องเป็น Base64 ขนาดไม่เกิน 2 MB')
-    return Buffer.from(value, 'base64')
+    const file = isObject(value) ? value : undefined
+    const base64 = file ? file.data : value
+    if (typeof base64 !== 'string' || base64.length > maxFileBase64Length || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+      return invalid('ต้องเป็น Base64 ขนาดไม่เกิน ' + fileLimitLabel)
+    }
+    const bytes = Buffer.from(base64, 'base64')
+    if (bytes.byteLength > maxFileBytes) invalid('ขนาดไฟล์เกิน ' + fileLimitLabel)
+    return {
+      bytes,
+      filename: typeof file?.filename === 'string' ? file.filename.slice(0, 240) : '',
+      mimeType: typeof file?.mimeType === 'string' ? file.mimeType.slice(0, 120).trim().toLowerCase() : '',
+    } satisfies BinaryInput
   }
+  if (typeof value !== 'string') return invalid('ต้องเป็นข้อความ')
   const text = value.trim()
   if ((field.required || field.id) && field.name !== 'reviewNote' && !text) invalid('ต้องกรอก')
   if (field.type === 'DateTime') {
@@ -80,24 +99,30 @@ function readData(model: Model, body: unknown, create: boolean) {
 
 function responseRow(model: Model, row: RecordData) {
   const data = { ...row }
+  const uploaded = resourceImage(data.resourceImage)
+  delete data.resourceImage
   if (model.name === 'AdminSession') {
     delete data.tokenHash
     data.id = String(row.tokenHash).slice('fixture:'.length)
   }
   for (const field of model.fields) {
+    if (field.type !== 'Bytes') continue
     const value = data[field.name]
-    if (field.type === 'Bytes' && value instanceof Uint8Array) data[field.name] = { byteLength: value.byteLength }
+    if (uploaded) data[field.name] = { byteLength: uploaded.size, filename: uploaded.filename, imagePreview: true }
+    else if (value instanceof Uint8Array) {
+      data[field.name] = { byteLength: value.byteLength, ...(rasterMime(value) && { imagePreview: true }) }
+    }
   }
   return data
 }
 
-async function bodyOf(req: IncomingMessage): Promise<RecordData | null> {
+async function bodyOf(req: IncomingMessage, limit = defaultBodyLimit): Promise<RecordData | null> {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new HttpError(415, 'ส่งข้อมูลเป็น JSON')
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    if (size > 3_050_000) {
+    if (size > limit) {
       req.resume()
       throw new HttpError(413, 'คำขอใหญ่เกินขนาดที่รับได้')
     }
@@ -108,6 +133,7 @@ async function bodyOf(req: IncomingMessage): Promise<RecordData | null> {
 }
 
 function allows(role: Role, model: Model, method?: string) {
+  if (model.name === 'CompanyProfile' && method === 'DELETE') return false
   if (role === 'admin') return true
   if (role === 'editor') return categories.includes(model.group) && method !== 'DELETE'
   return role === 'viewer' && method === 'GET' &&
@@ -120,11 +146,14 @@ const idKey = (model: Model) => model.name === 'AdminSession' ? 'tokenHash' : mo
 const idValue = (model: Model, id: string) => model.name === 'AdminSession' ? 'fixture:' + id : model.objectId ? id.toLowerCase() : id
 const idWhere = (model: Model, id: string) => ({ [idKey(model)]: idValue(model, id) })
 
-type AppOptions = { port?: number; host?: string; delay?: number; fixtureRoles?: boolean; authOptions?: AuthOptions }
+type AppOptions = { port?: number; host?: string; delay?: number; fixtureRoles?: boolean; authOptions?: AuthOptions; resource?: ResourceImages }
 
-export async function startApp(database: Database, { port = 0, host = '127.0.0.1', delay = 0, fixtureRoles = false, authOptions }: AppOptions = {}) {
-  const { client } = database
-  const auth = fixtureRoles ? null : await createAccountAuth(client, authOptions)
+export async function startApp(database: Database, {
+  port = 0, host = '127.0.0.1', delay = 0, fixtureRoles = false, authOptions, resource = resourceImages(process.env),
+}: AppOptions = {}) {
+  const { client, authClient, aiExpressClient, websiteMode } = database
+  if (fixtureRoles && websiteMode) throw new Error('ต้องใช้บัญชีหลังบ้านกับฐานข้อมูลเว็บไซต์')
+  const auth = fixtureRoles ? null : await createAccountAuth(authClient, { ...authOptions, dataSource: websiteMode ? 'website' : 'test' })
   const catalog = createCatalog(database.models, database.source).filter(model => fixtureRoles || model.group !== 'ผู้ใช้และสิทธิ์')
   const byName = new Map(catalog.map(model => [model.name, model]))
   const login = new Map<string, { role: Role; expires: number }>()
@@ -141,7 +170,8 @@ export async function startApp(database: Database, { port = 0, host = '127.0.0.1
     writes = task.then(() => {}, () => {})
     return task
   }
-  const store = (name: string, db: DatabaseTransaction = client) =>
+  const clientFor = (name: string) => name.startsWith('AiExpress') ? aiExpressClient : client
+  const store = (name: string, db: DatabaseTransaction = clientFor(name)) =>
     (db as unknown as Record<string, Collection<RecordData>>)[dbNames(name)]
 
   async function verifyLinks(model: Model, body: RecordData, db: DatabaseTransaction) {
@@ -151,7 +181,7 @@ export async function startApp(database: Database, { port = 0, host = '127.0.0.1
         const target = byName.get(field.relation)
         if (!target || typeof value !== 'string') throw new HttpError(422, field.label + ' ไม่ถูกต้อง')
         const found = await store(target.name, db).findUnique({ where: idWhere(target, value), select: { [idKey(target)]: true } })
-        if (!found) throw new HttpError(422, field.label + ' ไม่มีในฐานทดสอบ')
+        if (!found) throw new HttpError(422, field.label + ' ไม่มีในฐานข้อมูล')
       }
     }
     if (model.name === 'NetworkEdge' && body.sourceId === body.targetId) throw new HttpError(422, 'จุดต้นทางและปลายทางต้องต่างกัน')
@@ -160,38 +190,94 @@ export async function startApp(database: Database, { port = 0, host = '127.0.0.1
   }
 
   async function mutate(model: Model, method: 'POST' | 'PATCH' | 'DELETE', id?: string, body?: RecordData | null) {
-    return serialize(() => client.$transaction(async db => {
-      const delegate = store(model.name, db)
-      if (method === 'POST') {
-        const data = readData(model, body, true)
-        await verifyLinks(model, data, db)
-        if (model.name === 'AdminSession') data.tokenHash = 'fixture:' + randomUUID()
-        if (model.name === 'PasswordChallenge') data.tokenHash = 'fixture:' + randomUUID()
-        if (model.name === 'AiExpressPrompt') data.revision = randomUUID()
-        return responseRow(model, await delegate.create({ data, select: selectFor(model) }))
-      }
-      if (id === undefined) throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง')
-      const where = idWhere(model, id)
-      const current = await delegate.findUnique({ where, select: selectFor(model) })
-      if (!current) throw new HttpError(404, 'ไม่พบรายการ')
-      if (method === 'DELETE') {
-        for (const child of catalog) {
-          for (const field of child.fields.filter(field => field.relation === model.name)) {
-            if (await store(child.name, db).count({ where: { [field.name]: idValue(model, id) } })) {
-              throw new HttpError(409, 'รายการนี้ถูกใช้งานใน ' + child.label + ' กรุณาตรวจรายการที่เชื่อมก่อน')
-            }
-          }
+    return serialize(async () => {
+      const client = clientFor(model.name)
+      const create = method === 'POST'
+      const company = create && model.name === 'CompanyProfile'
+      const data = method === 'DELETE' ? {} : readData(model, company && isObject(body) ? { ...body, id: 'company' } : body, create)
+      const field = model.fields.find(field => field.type === 'Bytes')
+      const file = field && data[field.name] as BinaryInput | null | undefined
+      const where = id === undefined ? undefined : idWhere(model, id)
+      let uploaded: ResourceImage | undefined
+      let recordId = id
+
+      async function checkCompany(db: DatabaseTransaction) {
+        if (company && await store(model.name, db).findFirst({ select: { id: true } })) {
+          throw new HttpError(409, 'มีข้อมูลบริษัทแล้ว กรุณาแก้ไขโปรไฟล์เดิม')
         }
-        await delegate.delete({ where, select: { [idKey(model)]: true } })
-        return null
       }
-      const data = readData(model, body, false)
-      if (!Object.keys(data).length) throw new HttpError(422, 'กรุณาระบุช่องที่ต้องการแก้ไข')
-      await verifyLinks(model, { ...current, ...data }, db)
-      if (model.name === 'AiExpressPrompt' || model.name === 'AiExpressSoftware') data.revision = randomUUID()
-      if (model.name === 'InternshipApplication' && data.status && data.status !== current.status) data.statusChangedAt = new Date()
-      return responseRow(model, await delegate.update({ where, data, select: selectFor(model) }))
-    }))
+
+      if (file && field) {
+        const filename = file.filename || String(data.filename ?? '')
+        const mime = rasterMime(file.bytes)
+        const image = mime || imageModels.has(model.name) || imageFilename.test(filename) ||
+          (file.mimeType || String(data.mime ?? '')).toLowerCase().startsWith('image/')
+        if (image) {
+          if (!resourceImageMime(mime)) throw new HttpError(422, field.label + ' รองรับรูป PNG, JPG, WebP และ GIF')
+          await checkCompany(client)
+          const current = where && await store(model.name).findUnique({ where, select: selectFor(model) })
+          if (!create && !current) throw new HttpError(404, 'ไม่พบรายการ')
+          await verifyLinks(model, { ...current, ...data }, client)
+          // Give the upload the same record ID that MongoDB will receive, including for new prompts.
+          recordId = id ?? String(data[model.identifier] ?? randomUUID())
+          if (create) data[model.identifier] = recordId
+          uploaded = await resource.upload({ bytes: file.bytes, mimeType: mime, filename, modelName: model.name, recordId, fieldName: field.name })
+          data[field.name] = null
+          data.resourceImage = uploaded
+          if (model.name === 'ProjectImage') data.resourceFileId = uploaded.id
+          if (model.name === 'WebsiteContent') { data.filename = uploaded.filename; data.mime = uploaded.mimeType }
+        } else data[field.name] = file.bytes
+      }
+
+      try {
+        return await client.$transaction(async db => {
+          const delegate = store(model.name, db)
+          if (create) {
+            await checkCompany(db)
+            await verifyLinks(model, data, db)
+            if (model.name === 'AdminSession') data.tokenHash = 'fixture:' + randomUUID()
+            if (model.name === 'PasswordChallenge') data.tokenHash = 'fixture:' + randomUUID()
+            if (model.name === 'AiExpressPrompt') data.revision = randomUUID()
+            return responseRow(model, await delegate.create({ data, select: selectFor(model) }))
+          }
+          if (!where || id === undefined) throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง')
+          const current = await delegate.findUnique({ where, select: selectFor(model) })
+          if (!current) throw new HttpError(404, 'ไม่พบรายการ')
+          if (method === 'DELETE') {
+            for (const child of catalog) {
+              for (const field of child.fields.filter(field => field.relation === model.name)) {
+                if (await store(child.name, db).count({ where: { [field.name]: idValue(model, id) } })) {
+                  throw new HttpError(409, 'รายการนี้ถูกใช้งานใน ' + child.label + ' กรุณาตรวจรายการที่เชื่อมก่อน')
+                }
+              }
+            }
+            await delegate.delete({ where, select: { [idKey(model)]: true } })
+            return null
+          }
+          if (!Object.keys(data).length) throw new HttpError(422, 'กรุณาระบุช่องที่ต้องการแก้ไข')
+          if (!uploaded && field && Object.hasOwn(data, field.name)) {
+            data.resourceImage = null
+            if (model.name === 'ProjectImage' && resourceImage(current.resourceImage) && !Object.hasOwn(data, 'resourceFileId')) data.resourceFileId = null
+          }
+          if (!uploaded && model.name === 'ProjectImage' && Object.hasOwn(data, 'resourceFileId') && data.resourceFileId !== current.resourceFileId) {
+            data.resourceImage = null
+          }
+          await verifyLinks(model, { ...current, ...data }, db)
+          if (model.name === 'AiExpressPrompt' || model.name === 'AiExpressSoftware') data.revision = randomUUID()
+          if (model.name === 'InternshipApplication' && data.status && data.status !== current.status) data.statusChangedAt = new Date()
+          return responseRow(model, await delegate.update({ where, data, select: selectFor(model) }))
+        })
+      } catch (error) {
+        if (uploaded && recordId) {
+          try {
+            // A lost transaction acknowledgement can still leave the new image attached.
+            const saved = await store(model.name).findUnique({ where: idWhere(model, recordId), select: { resourceImage: true } })
+            if (resourceImage(saved?.resourceImage)?.id !== uploaded.id) await resource.remove(uploaded.id)
+          } catch { console.warn('ME_RESOURCE_CLEANUP_UNCONFIRMED', uploaded.id) }
+        }
+        throw error
+      }
+    })
   }
 
   let origin = ''
@@ -215,10 +301,14 @@ export async function startApp(database: Database, { port = 0, host = '127.0.0.1
       }
       if (method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true })
       if (method === 'GET' && url.pathname === '/readyz') {
-        try { await client.$runCommandRaw({ ping: 1 }); return send(200, { ok: true }) }
+        try {
+          const clients = new Set([client, authClient, aiExpressClient])
+          await Promise.all([...clients].map(db => db.$runCommandRaw({ ping: 1 })))
+          return send(200, { ok: true })
+        }
         catch { return send(503, { ok: false }) }
       }
-      if (method !== 'GET' && req.headers['x-mept-lab'] !== '1') throw new HttpError(403, 'คำขอเขียนข้อมูลไม่ได้เริ่มจากแอปทดสอบ')
+      if (method !== 'GET' && req.headers['x-mept-lab'] !== '1') throw new HttpError(403, 'กรุณาส่งคำขอจากหน้าหลังบ้าน')
       const cookie = req.headers.cookie?.match(/(?:^|; )meptLab=([a-f0-9-]+)/)?.[1]
       if (auth && await auth.handle({ req, res, url, origin, send, bodyOf })) return
       const user = fixtureRoles && cookie ? login.get(cookie) : null
@@ -254,6 +344,7 @@ export async function startApp(database: Database, { port = 0, host = '127.0.0.1
         return send(200, { projects, applications, software, prompts })
       }
       if (url.pathname === '/api/examples' && method === 'POST') {
+        if (websiteMode) throw new HttpError(404, 'ไม่พบเส้นทาง')
         if (role !== 'admin') throw new HttpError(403, 'ต้องใช้ผู้ดูแลทดสอบ')
         await serialize(async () => {
           for (const [name, data] of Object.entries(fixtures)) {
@@ -267,7 +358,7 @@ export async function startApp(database: Database, { port = 0, host = '127.0.0.1
         })
         return send(200, { ok: true })
       }
-      const match = url.pathname.match(/^\/api\/records\/([A-Za-z]+)(?:\/([^/]+))?$/)
+      const match = url.pathname.match(/^\/api\/records\/([A-Za-z]+)(?:\/([^/]+)(?:\/files\/([A-Za-z][A-Za-z0-9]*))?)?$/)
       const model = match && byName.get(match[1])
       if (!match || !model) throw new HttpError(404, 'ไม่พบเส้นทาง')
       if (!allows(role, model, method)) throw new HttpError(403, 'บทบาทนี้ไม่มีสิทธิ์ทำรายการ')
@@ -275,8 +366,23 @@ export async function startApp(database: Database, { port = 0, host = '127.0.0.1
       try { id = match[2] && decodeURIComponent(match[2]) }
       catch { throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง') }
       if (id && (model.objectId && !/^[a-f0-9]{24}$/i.test(id) || /[/\\\u0000-\u001f]/.test(id) || model.name === 'AdminSession' && !/^[a-f0-9-]{36}$/.test(id))) throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง')
-      if (method === 'POST' && !id) return send(201, await mutate(model, method, undefined, await bodyOf(req)))
-      if (method === 'PATCH' && id) return send(200, await mutate(model, method, id, await bodyOf(req)))
+      const fileKey = match[3]
+      if (fileKey) {
+        if (method !== 'GET') throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
+        if (!id || !model.fields.some(field => field.name === fileKey && field.type === 'Bytes')) throw new HttpError(404, 'ไม่พบรูปภาพ')
+        const record = await store(model.name).findUnique({ where: idWhere(model, id), select: { [fileKey]: true, resourceImage: true } })
+        const uploaded = resourceImage(record?.resourceImage)
+        const bytes = uploaded ? await resource.read(uploaded) : record?.[fileKey]
+        if (!(bytes instanceof Uint8Array)) throw new HttpError(404, 'ไม่พบรูปภาพ')
+        const mime = uploaded?.mimeType ?? rasterMime(bytes)
+        if (!mime) throw new HttpError(404, 'ไม่พบรูปภาพ')
+        res.writeHead(200, { 'Content-Type': mime, 'Content-Length': bytes.byteLength })
+        return res.end(bytes)
+      }
+      if (method === 'POST' && !id || method === 'PATCH' && id) {
+        const limit = model.fields.some(field => field.type === 'Bytes') ? fileBodyLimit : defaultBodyLimit
+        return send(method === 'POST' ? 201 : 200, await mutate(model, method, id || undefined, await bodyOf(req, limit)))
+      }
       if (method === 'DELETE' && id) return send(204, await mutate(model, method, id))
       if (method !== 'GET') throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
       if (delay) await new Promise(resolve => setTimeout(resolve, delay))
@@ -309,7 +415,7 @@ export async function startApp(database: Database, { port = 0, host = '127.0.0.1
       if (code === 'P2025') return send(404, { error: 'ไม่พบรายการ' })
       if (code === 'P2034') return send(409, { error: 'ข้อมูลถูกเปลี่ยนพร้อมกัน กรุณาลองอีกครั้ง' })
       console.error(error instanceof Error ? error.name : 'Error', code ?? '')
-      return send(500, { error: 'บันทึกหรืออ่านข้อมูลทดสอบไม่สำเร็จ' })
+      return send(500, { error: 'บันทึกหรืออ่านข้อมูลไม่สำเร็จ' })
     }
   })
   await new Promise<void>((resolve, reject) => {

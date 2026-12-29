@@ -1,17 +1,101 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { startDatabase } from './database.ts'
+import type { Collection } from './database-types.ts'
+import { resourceImages } from './resource-images.ts'
 import { startApp } from './server.ts'
-import type { CatalogEntry, RecordData } from './ui/contracts.ts'
+import { maxFileBytes, type CatalogEntry, type RecordData } from './ui/contracts.ts'
 
 const clock = '2027-01-10T08:30:00.000Z'
 const later = '2027-01-11T09:30:00.000Z'
+const examplePng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/d1sAAAAASUVORK5CYII='
+
+test('ตัวเปิดแจ้งพอร์ตหลังบ้านที่ถูกใช้งานก่อนเริ่ม MongoDB', async t => {
+  const occupied = createServer().listen(0, '127.0.0.1')
+  await once(occupied, 'listening')
+  t.after(() => occupied.close())
+  const address = occupied.address()
+  assert.ok(address && typeof address !== 'string')
+
+  const script = fileURLToPath(new URL('./run.ts', import.meta.url))
+  await assert.rejects(promisify(execFile)(process.execPath, [script], {
+    env: { ...process.env, MEPT_CONTAINER: '0', MEPT_PORT: String(address.port), MEPT_MONGOD: 'missing-mept-test-mongod' },
+    timeout: 10_000,
+  }), { code: 1, stdout: '', stderr: new RegExp(`^พอร์ตหลังบ้าน ${address.port} [^\\r\\n]+\\r?\\n$`) })
+})
+
+test('เชื่อม mongoDBTEST ที่เปิดแยกและอ่านข้อมูลได้หลังปิดตัวเชื่อมต่อ', async t => {
+  const mongo = await startDatabase()
+  t.after(() => mongo.stop())
+  await assert.rejects(startDatabase({ connectionUrl: mongo.url.replace('/mongoDBTEST', '/other') }), /ต้องระบุฐาน mongoDBTEST/)
+
+  const email = 'connection-test@example.test'
+  const first = await startDatabase({ connectionUrl: mongo.url })
+  try {
+    await first.client.backofficeAccount.create({ data: { email, googleSub: 'local:connection-test' } })
+  } finally {
+    await first.stop()
+  }
+
+  const second = await startDatabase({ connectionUrl: mongo.url })
+  try {
+    assert.equal((await second.client.backofficeAccount.findUnique({ where: { email } }))?.email, email)
+  } finally {
+    await second.stop()
+  }
+})
 
 test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTEST', async t => {
   const db = await startDatabase()
   let app: Awaited<ReturnType<typeof startApp>> | undefined
   t.after(async () => { try { if (app) await app.stop() } finally { await db.stop() } })
-  const server = app = await startApp(db, { fixtureRoles: true })
+  const stored = new Map<string, { bytes: Uint8Array; mimeType: string; model: string; record: string; field: string }>()
+  const removals: string[] = []
+  let nextFile = 0
+  let denyUpload = false
+  const resource = resourceImages({ ME_RESOURCE_PROJECT_CODE: 'TEST-MEPT', ME_RESOURCE_API_KEY: 'fixture-only' }, async (target, options) => {
+    const url = new URL(String(target))
+    assert.equal(url.origin, 'https://resource.me-prompt-technology.com')
+    const headers = new Headers(options?.headers)
+    assert.equal(headers.get('x-api-key'), 'fixture-only')
+    assert.equal(headers.get('x-project-code'), 'TEST-MEPT')
+    assert.match(headers.get('x-request-id') || '', /^[a-f0-9-]{36}$/)
+    if (url.pathname === '/api/v1/files/upload') {
+      if (denyUpload) return Response.json({ error: { code: 'IP_NOT_ALLOWED' } }, { status: 403 })
+      assert.equal(options?.method, 'POST')
+      const form = options?.body
+      assert.ok(form instanceof FormData)
+      assert.equal(form.get('projectCode'), 'TEST-MEPT')
+      assert.equal(form.get('visibility'), 'PRIVATE')
+      const file = form.get('file')
+      assert.ok(file instanceof File)
+      const id = (++nextFile).toString(16).padStart(24, '0')
+      stored.set(id, {
+        bytes: new Uint8Array(await file.arrayBuffer()), mimeType: file.type,
+        model: String(form.get('modelName')), record: String(form.get('recordId')), field: String(form.get('fieldName')),
+      })
+      return Response.json({ file: {
+        id, filename: file.name, mimeType: file.type, size: file.size, visibility: 'PRIVATE', storageProvider: 'CLOUDFLARE_R2',
+      } }, { status: 201 })
+    }
+    const match = url.pathname.match(/^\/api\/v1\/files\/([a-f0-9]{24})(\/content)?$/)
+    assert.ok(match)
+    if (options?.method === 'DELETE') {
+      removals.push(match[1])
+      stored.delete(match[1])
+      return Response.json({ success: true, data: { status: 'DELETED' } })
+    }
+    assert.equal(match[2], '/content')
+    const file = stored.get(match[1])
+    assert.ok(file)
+    return new Response(new Uint8Array(file.bytes), { headers: { 'content-type': file.mimeType, 'content-length': String(file.bytes.length) } })
+  })
+  const server = app = await startApp(db, { fixtureRoles: true, resource })
   let cookie: string | undefined = ''
   async function req(path: string, method = 'GET', body?: unknown, expected = 200, headers: Record<string, string> = {}) {
     const response = await fetch(server.url + path, { method, headers: {
@@ -31,11 +115,11 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
   const catalog: CatalogEntry[] = (await req('/api/catalog')).out.models
   assert.equal(catalog.length, 20)
   const rows: [name: string, payload: () => RecordData, update: RecordData][] = [
-    ['CompanyProfile', () => ({ id: 'test-company', name: 'บริษัทตัวอย่าง', summary: 'ข้อความแนะนำ', logoData: 'aGk=' }), { headline: 'หัวเรื่องใหม่' }],
+    ['CompanyProfile', () => ({ name: 'บริษัทตัวอย่าง', summary: 'ข้อความแนะนำ' }), { headline: 'หัวเรื่องใหม่' }],
     ['WebsiteContent', () => ({ key: 'home.test', th: 'สวัสดี', typography: { heading: 'Leelawadee' } }), { en: 'Hello', typography: { heading: 'Tahoma' } }],
     ['Person', () => ({ slug: 'test-person', displayName: 'ทีม [ทดลอง]' }), { isStaff: true }],
     ['Project', () => ({ slug: 'test-project', title: 'ผลงานตัวอย่าง', contentBlocks: [{ kind: 'text', text: 'ไทย' }] }), { featured: true }],
-    ['ProjectImage', () => ({ id: 'test-image', projectId: ids.Project, data: 'aGk=' }), { resourceFileId: 'fixture-resource' }],
+    ['ProjectImage', () => ({ id: 'test-image', projectId: ids.Project, data: examplePng }), { resourceFileId: 'fixture-resource' }],
     ['ProjectContributor', () => ({ projectId: ids.Project, personId: ids.Person }), { role: 'ออกแบบ' }],
     ['InternshipCohort', () => ({ slug: 'test-cohort', name: 'รุ่นทดสอบ', startsOn: clock }), { endsOn: later }],
     ['InternshipCohortMember', () => ({ cohortId: ids.InternshipCohort, personId: ids.Person }), { roleEn: 'Intern' }],
@@ -50,7 +134,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     ['AdminSession', () => ({ memberId: ids.AdminMember, expiresAt: clock }), { expiresAt: later }],
     ['AiExpressSoftware', () => ({ title: 'ซอฟต์แวร์', repo: 'example/qa', sequence: 5 }), { status: 'reviewing' }],
     ['AiExpressSetting', () => ({ key: 'test-setting' }), { value: 'sample' }],
-    ['AiExpressPrompt', () => ({ title: 'พรอมต์', category: 'ทดสอบ', author: 'ผู้ทดลอง', email: 'prompt@example.test', prompt: 'input', result: 'output', status: 'pending', reviewNote: '' }), { status: 'approved' }],
+    ['AiExpressPrompt', () => ({ title: 'พรอมต์', category: 'ทดสอบ', author: 'ผู้ทดลอง', email: 'prompt@example.test', prompt: 'input', result: 'output', image: examplePng, status: 'pending', reviewNote: '' }), { status: 'approved' }],
   ]
   ids.otherNode = (await req(records('NetworkNode'), 'POST', { name: 'ระบบ B' }, 201)).out.id
 
@@ -103,7 +187,68 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     cookie = (await req('/api/session', 'POST', { role: 'admin' })).cookie
   })
 
-  for (const [name] of [...rows].reverse()) await t.test(name + ' | delete, detail returns 404', async () => {
+  await t.test('CompanyProfile | use the website key, prevent a second record, and preserve the existing profile', async () => {
+    assert.equal(ids.CompanyProfile, 'company')
+    assert.equal(catalog.find(model => model.name === 'CompanyProfile')?.canDelete, false)
+    await req(records('CompanyProfile'), 'POST', { id: 'another-company', name: 'รายการซ้ำ', summary: 'ทดสอบ' }, 409)
+    await req(records('CompanyProfile', ids.CompanyProfile), 'DELETE', undefined, 403)
+    const profile = (await req(records('CompanyProfile', ids.CompanyProfile))).out
+    assert.equal(profile.name, 'บริษัทตัวอย่าง')
+    assert.equal(profile.headline, 'หัวเรื่องใหม่')
+    assert.equal((await req(records('CompanyProfile'))).out.total, 1)
+  })
+
+  await t.test('CompanyProfile | upload a 3.5 MB logo to private Resource and serve stored and legacy previews', async () => {
+    const path = records('CompanyProfile', ids.CompanyProfile)
+    const preview = path + '/files/logoData'
+    const legacy = Buffer.from(examplePng, 'base64')
+    const companies = (db.client as unknown as { companyProfile: Collection<RecordData> }).companyProfile
+    await companies.update({ where: { id: ids.CompanyProfile }, data: { logoData: legacy } })
+    const openPreview = () => fetch(server.url + preview, { headers: { Cookie: cookie ?? '' } })
+    assert.deepEqual(Buffer.from(await (await openPreview()).arrayBuffer()), legacy)
+    const png = Buffer.alloc(3.5 * 1024 * 1024)
+    legacy.copy(png)
+    const payload = { logoData: { data: png.toString('base64'), filename: 'company-logo.png', mimeType: 'image/png' } }
+    denyUpload = true
+    const failed = await req(path, 'PATCH', payload, 503)
+    assert.match(failed.out.error, /ไม่อนุญาต IP.*รหัสอ้างอิง/)
+    assert.deepEqual(Buffer.from(await (await openPreview()).arrayBuffer()), legacy)
+    denyUpload = false
+    const { out } = await req(path, 'PATCH', payload)
+    assert.deepEqual(out.logoData, { byteLength: png.byteLength, filename: 'company-logo.png', imagePreview: true })
+    const record = await companies.findUnique({ where: { id: ids.CompanyProfile } })
+    assert.equal(record?.logoData, null)
+    const ref = record?.resourceImage as { id: string }
+    assert.deepEqual(stored.get(ref.id), { bytes: new Uint8Array(png), mimeType: 'image/png', model: 'CompanyProfile', record: 'company', field: 'logoData' })
+    assert.equal((await fetch(server.url + preview)).status, 401)
+    await req(path + '/files/contactEmail', 'GET', undefined, 404)
+    const image = await openPreview()
+    assert.equal(image.status, 200)
+    assert.equal(image.headers.get('content-type'), 'image/png')
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png)
+    await req(path, 'PATCH', { logoData: Buffer.alloc(maxFileBytes + 1).toString('base64') }, 422)
+    assert.deepEqual((await req(path)).out.logoData, out.logoData)
+    await req(path, 'PATCH', { logoData: null })
+    await req(preview, 'GET', undefined, 404)
+  })
+
+  await t.test('Use Resource for media fields and compensate if a new record fails to save', async () => {
+    assert.ok([...stored.values()].some(file => file.model === 'AiExpressPrompt' && file.record === ids.AiExpressPrompt && file.field === 'image'))
+    const website = records('WebsiteContent', ids.WebsiteContent)
+    const { out: attachment } = await req(website, 'PATCH', { data: { data: examplePng, filename: 'hero.png', mimeType: 'image/png' } })
+    assert.equal(attachment.data.imagePreview, true)
+    assert.ok([...stored.values()].some(file => file.model === 'WebsiteContent' && file.record === ids.WebsiteContent && file.field === 'data'))
+    const { out: document } = await req(website, 'PATCH', { data: { data: 'aGk=', filename: 'note.txt', mimeType: 'text/plain' } })
+    assert.deepEqual(document.data, { byteLength: 2 })
+    await req(website + '/files/data', 'GET', undefined, 404)
+    const count = stored.size
+    await req(records('ProjectImage'), 'POST', { id: ids.ProjectImage, projectId: ids.Project, data: examplePng }, 409)
+    assert.equal(stored.size, count)
+    assert.equal(removals.length, 1)
+    assert.equal((await req(records('ProjectImage', ids.ProjectImage))).out.resourceFileId, 'fixture-resource')
+  })
+
+  for (const [name] of [...rows].reverse().filter(([name]) => name !== 'CompanyProfile')) await t.test(name + ' | delete, detail returns 404', async () => {
     await req(records(name, ids[name]), 'DELETE', undefined, 204)
     await req(records(name, ids[name]), 'GET', undefined, 404)
   })

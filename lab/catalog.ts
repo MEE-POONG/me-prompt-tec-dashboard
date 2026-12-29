@@ -45,7 +45,7 @@ const labels: Record<string, string> = {
   reviewedAt: 'วันที่ตรวจ', category: 'หมวด', author: 'ผู้เขียน', prompt: 'พรอมต์', result: 'ผลลัพธ์', resultUrl: 'URL ผลลัพธ์',
   imageAlt: 'คำอธิบายภาพ', image: 'ข้อมูลภาพ', donation: 'ข้อมูลสนับสนุน (JSON)', reviewNote: 'บันทึกการพิจารณา',
 }
-const managed = new Set(['updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'tokenHash', 'passwordHash', 'root', 'statusChangedAt'])
+const managed = new Set(['updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'tokenHash', 'passwordHash', 'root', 'statusChangedAt', 'resourceImage'])
 const enumValues: Partial<Record<string, string[]>> = {
   ApplicationStatus: ['received', 'reviewing', 'accepted', 'closed'],
   ServiceIcon: ['web', 'systems', 'integration', 'support'],

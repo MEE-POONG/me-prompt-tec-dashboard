@@ -1,8 +1,12 @@
 import { element, messageOf } from './dom.js'
-import type { AccountRequest, Api, Role, Session } from './contracts.js'
+import { googleNotices, googleRequestPath, type AccountRequest, type Api, type GoogleNotice, type Role, type Session } from './contracts.js'
 
+const minimumAccountPasswordLength = 8
 const googleMark = '<span class="google-mark" aria-hidden="true">G</span>'
 const heading = (title: string, lead: string) => '<h1>' + title + '</h1><p class="account-lead">' + lead + '</p>'
+const divider = '<div class="form-divider" aria-hidden="true"><span>หรือ</span></div>'
+const requestSubmitted = heading('ส่งคำขอแล้ว', 'เมื่อผู้ดูแลอนุมัติ ให้ตรวจอีเมลที่ใช้สมัครแล้วนำรหัสผ่านชั่วคราวมาเข้าสู่ระบบ') +
+  '<p class="account-alt"><a class="button primary" href="#login">กลับหน้าเข้าสู่ระบบ</a></p>'
 const passwordField = (name: string, label: string, autocomplete: string, minlength = '') =>
   '<div class="account-field"><label for="account-' + name + '">' + label + '</label><div class="password-box"><input type="password" id="account-' + name +
   '" name="' + name + '" autocomplete="' + autocomplete + '" maxlength="128" ' + minlength +
@@ -27,29 +31,37 @@ type AccountView = {
   api: Api
   ready: (session: Session) => Promise<void>
   logout: () => void
-  googleFailed: boolean
+  authNotice?: GoogleNotice
 }
 
-export function renderAccount(main: HTMLElement, { session, mode, esc, api, ready, logout, googleFailed }: AccountView) {
+export function renderAccount(main: HTMLElement, { session, mode, esc, api, ready, logout, authNotice }: AccountView) {
   const setup = session.onboarding
   const request = !setup && mode === 'request'
+  const sent = request && authNotice === googleNotices.requestSent
+  const requestNotice = authNotice === googleNotices.requestNeeded
+    ? 'บัญชี Google นี้ยังไม่มีสิทธิ์เข้าหลังบ้าน กรุณาส่งคำขอด้วยอีเมลเดียวกับบัญชี Google'
+    : authNotice === googleNotices.requestFailed ? 'ส่งคำขอด้วย Google ไม่สำเร็จ ลองอีกครั้งหรือกรอกอีเมลเพื่อส่งคำขอ' : ''
+  const requestForm = sent ? requestSubmitted
+    : heading('ขอสิทธิ์เข้าหลังบ้าน', 'ส่งอีเมลให้ผู้ดูแลตรวจ เมื่ออนุมัติแล้วระบบจะส่งรหัสผ่านชั่วคราวทางอีเมล') +
+      (requestNotice ? '<p class="google-notice" role="alert">' + requestNotice + '</p>' : '') +
+      '<form class="account-form">' + emailField('email') + feedback + submit('ส่งคำขอ') + '</form>' +
+      (session.googleEnabled ? divider + '<a class="google-button" href="' + googleRequestPath + '">' + googleMark + ' ขอสิทธิ์ด้วย Google</a>' : '') +
+      '<p class="account-alt">มีบัญชีแล้ว <a href="#login">เข้าสู่ระบบ</a></p>'
   const form = setup
     ? heading('ตั้งค่าบัญชีครั้งแรก', 'ตั้งรหัสผ่านใหม่และกรอกชื่อ–นามสกุลเพื่อเข้าหลังบ้าน') +
       '<p class="verified-email">' + esc(session.account?.email) + '</p><form class="account-form">' +
       '<div class="name-fields"><label class="account-field">ชื่อ<input name="firstName" maxlength="80" autocomplete="given-name" required></label>' +
       '<label class="account-field">นามสกุล<input name="lastName" maxlength="80" autocomplete="family-name" required></label></div>' +
-      passwordField('password', 'รหัสผ่านใหม่', 'new-password', 'minlength="15"') +
-      '<p class="field-help">อย่างน้อย 15 ตัวอักษร และต้องต่างจากรหัสผ่านชั่วคราว</p>' +
+      passwordField('password', 'รหัสผ่านใหม่', 'new-password', `minlength="${minimumAccountPasswordLength}"`) +
+      `<p class="field-help">อย่างน้อย ${minimumAccountPasswordLength} ตัวอักษร และต้องต่างจากรหัสผ่านชั่วคราว</p>` +
       passwordField('confirm', 'ยืนยันรหัสผ่าน', 'new-password') + feedback + submit('บันทึกและเข้าหลังบ้าน') +
       '</form><p class="account-alt"><button class="inline-link" data-logout>ออกจากระบบ</button></p>'
     : request
-      ? heading('ขอสิทธิ์เข้าหลังบ้าน', 'ส่งอีเมลให้ผู้ดูแลตรวจ เมื่ออนุมัติแล้วระบบจะส่งรหัสผ่านชั่วคราวทางอีเมล') +
-        '<form class="account-form">' + emailField('email') + feedback + submit('ส่งคำขอ') + '</form>' +
-        '<p class="account-alt">มีบัญชีแล้ว <a href="#login">เข้าสู่ระบบ</a></p>'
+      ? requestForm
       : heading('เข้าสู่ระบบ', 'ใช้บัญชีที่ได้รับอนุมัติเพื่อเข้าพื้นที่จัดการข้อมูล') +
-        (googleFailed ? '<p class="google-notice" role="alert">เข้าสู่ระบบด้วย Google ไม่สำเร็จ ตรวจอีเมลและสิทธิ์ของบัญชี แล้วลองใหม่</p>' : '') +
+        (authNotice === googleNotices.loginFailed ? '<p class="google-notice" role="alert">เข้าสู่ระบบด้วย Google ไม่สำเร็จ ตรวจอีเมลและสิทธิ์ของบัญชี แล้วลองใหม่</p>' : '') +
         '<form class="account-form">' + emailField('username') + passwordField('password', 'รหัสผ่าน', 'current-password') + feedback + submit('เข้าสู่ระบบ') + '</form>' +
-        '<div class="form-divider" aria-hidden="true"><span>หรือ</span></div>' +
+        divider +
         (session.googleEnabled
           ? '<a class="google-button" href="/api/admin/auth/google">' + googleMark + ' เข้าสู่ระบบด้วย Google</a>'
           : '<button class="google-button" disabled>' + googleMark + ' เข้าสู่ระบบด้วย Google</button><p class="field-help google-help">Google ยังไม่ได้เปิดสำหรับเครื่องทดสอบนี้</p>') +
@@ -60,6 +72,10 @@ export function renderAccount(main: HTMLElement, { session, mode, esc, api, read
     '<p>พื้นที่จัดการข้อมูลของทีม</p></div><p class="access-foot"><i aria-hidden="true"></i> สภาพแวดล้อมทดสอบ</p></div>' +
     '<div class="access-body"><article class="access-form">' + form + '</article></div></section>'
   const outlet = element('.access-form', main)
+  if (sent) {
+    element('a', outlet).focus()
+    return
+  }
   const inputForm = element<HTMLFormElement>('form', outlet)
   for (const toggle of outlet.querySelectorAll<HTMLButtonElement>('.reveal')) toggle.onclick = () => {
     const field = toggle.previousElementSibling
@@ -87,8 +103,7 @@ export function renderAccount(main: HTMLElement, { session, mode, esc, api, read
       const path = setup ? 'setup' : request ? 'request' : 'login'
       const result = await api<Session>('/api/account/' + path, 'POST', data)
       if (request) {
-        outlet.innerHTML = heading('ส่งคำขอแล้ว', 'เมื่อผู้ดูแลอนุมัติ ให้ตรวจอีเมลที่ใช้สมัครแล้วนำรหัสผ่านชั่วคราวมาเข้าสู่ระบบ') +
-          '<p class="account-alt"><a class="button primary" href="#login">กลับหน้าเข้าสู่ระบบ</a></p>'
+        outlet.innerHTML = requestSubmitted
         element('a', outlet).focus()
       } else await ready(result)
     } catch (cause) { error.textContent = messageOf(cause) }
