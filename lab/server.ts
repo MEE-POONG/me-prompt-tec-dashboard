@@ -5,7 +5,7 @@ import { createCatalog, type Model } from './catalog.ts'
 import { createAccountAuth, type AuthOptions } from './auth.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
-import { rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
+import { companyLogoOrigin, companyLogoUrl, rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
 import { fileLimitLabel, maxFileBytes, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
 
 const assets: Record<string, [file: string, mime: string]> = {
@@ -226,6 +226,7 @@ export async function startApp(database: Database, {
           uploaded = await resource.upload({ bytes: file.bytes, mimeType: mime, filename, modelName: model.name, recordId, fieldName: field.name })
           data[field.name] = null
           data.resourceImage = uploaded
+          if (model.name === 'CompanyProfile' && uploaded.imageId) data.logoUrl = companyLogoUrl(uploaded.imageId)
           if (model.name === 'ProjectImage') data.resourceFileId = uploaded.id
           if (model.name === 'WebsiteContent') { data.filename = uploaded.filename; data.mime = uploaded.mimeType }
         } else data[field.name] = file.bytes
@@ -259,7 +260,12 @@ export async function startApp(database: Database, {
           if (!Object.keys(data).length) throw new HttpError(422, 'กรุณาระบุช่องที่ต้องการแก้ไข')
           if (!uploaded && field && Object.hasOwn(data, field.name)) {
             data.resourceImage = null
-            if (model.name === 'ProjectImage' && resourceImage(current.resourceImage) && !Object.hasOwn(data, 'resourceFileId')) data.resourceFileId = null
+            const previousImage = resourceImage(current.resourceImage)
+            if (model.name === 'ProjectImage' && previousImage && !Object.hasOwn(data, 'resourceFileId')) data.resourceFileId = null
+            if (model.name === 'CompanyProfile' && previousImage?.imageId) {
+              const previousUrl = companyLogoUrl(previousImage.imageId)
+              if (current.logoUrl === previousUrl && (!Object.hasOwn(data, 'logoUrl') || data.logoUrl === previousUrl)) data.logoUrl = null
+            }
           }
           if (!uploaded && model.name === 'ProjectImage' && Object.hasOwn(data, 'resourceFileId') && data.resourceFileId !== current.resourceFileId) {
             data.resourceImage = null
@@ -287,7 +293,7 @@ export async function startApp(database: Database, {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    res.setHeader('Content-Security-Policy', `default-src 'self'; img-src 'self' ${companyLogoOrigin}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`)
     const send = (status: number, value: unknown) => {
       res.writeHead(status, value === null ? {} : { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(value === null ? undefined : JSON.stringify(value))
@@ -375,6 +381,10 @@ export async function startApp(database: Database, {
         if (!id || !model.fields.some(field => field.name === fileKey && field.type === 'Bytes')) throw new HttpError(404, 'ไม่พบรูปภาพ')
         const record = await store(model.name).findUnique({ where: idWhere(model, id), select: { [fileKey]: true, resourceImage: true } })
         const uploaded = resourceImage(record?.resourceImage)
+        if (model.name === 'CompanyProfile' && fileKey === 'logoData' && uploaded?.imageId) {
+          res.writeHead(302, { Location: companyLogoUrl(uploaded.imageId) })
+          return res.end()
+        }
         const bytes = uploaded ? await resource.read(uploaded) : record?.[fileKey]
         if (!(bytes instanceof Uint8Array)) throw new HttpError(404, 'ไม่พบรูปภาพ')
         const mime = uploaded?.mimeType ?? rasterMime(bytes)
