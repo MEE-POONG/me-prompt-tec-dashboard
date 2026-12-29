@@ -16,6 +16,8 @@ const assets: Record<string, [file: string, mime: string]> = {
   '/app.js': ['../../dist/ui/app.js', 'text/javascript; charset=utf-8'],
   '/file-picker.css': ['../../dist/ui/file-picker.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/dm-sans-latin.woff2': ['../../dist/ui/dm-sans-latin.woff2', 'font/woff2'],
+  '/noto-sans-thai.woff2': ['../../dist/ui/noto-sans-thai.woff2', 'font/woff2'],
 }
 const dbNames = (name: string) => name[0].toLowerCase() + name.slice(1)
 const isObject = (value: unknown): value is RecordData => value !== null && typeof value === 'object' && !Array.isArray(value)

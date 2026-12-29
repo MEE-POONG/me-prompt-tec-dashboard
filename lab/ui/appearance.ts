@@ -5,6 +5,9 @@ const themes = preferenceOptions.theme
 const motions = preferenceOptions.motion
 const themeKey = 'me-prism.theme'
 const motionKey = 'me-prism.motion'
+export const themeNames = {
+  crystal: 'Crystal Light', midnight: 'Midnight', aurora: 'Aurora', sunset: 'Sunset',
+} satisfies Record<Exclude<Preferences['theme'], 'system'>, string>
 
 function preference<T extends string>(key: string, options: readonly T[], fallback: T): T {
   try {
@@ -20,12 +23,9 @@ function persist(key: string, value: string) {
 
 export function ThemeProvider(main: HTMLElement, dialog: HTMLDialogElement) {
   const root = document.documentElement
-  const appearance = document.querySelector<HTMLDetailsElement>('#appearance')!
-  const theme = document.querySelector<HTMLSelectElement>('#theme-select')!
-  const motion = document.querySelector<HTMLSelectElement>('#motion-select')!
   const name = document.querySelector<HTMLElement>('#theme-name')!
-  const system = document.querySelector<HTMLElement>('#system-motion')!
   const toggle = document.querySelector<HTMLButtonElement>('#theme-toggle')!
+  const themeIcon = toggle.querySelector('use')!
   const media = matchMedia('(prefers-reduced-motion: reduce)')
   const themeMedia = matchMedia('(prefers-color-scheme: dark)')
   let preferences = { ...defaultPreferences }
@@ -55,9 +55,13 @@ export function ThemeProvider(main: HTMLElement, dialog: HTMLDialogElement) {
     dialogEntrance = dialog.open ? enter([dialog]) : undefined
   }).observe(dialog, { attributes: true, attributeFilter: ['open'] })
 
+  function nextTheme() {
+    return root.dataset.theme === 'crystal' || root.dataset.theme === 'sunset' ? 'midnight' : 'crystal'
+  }
+
   function apply() {
-    const activeTheme = theme.value === 'system' ? themeMedia.matches ? 'midnight' : 'crystal' : theme.value
-    const nextMotion = motion.value === 'full' && media.matches ? 'reduced' : motion.value
+    const activeTheme = preferences.theme === 'system' ? (themeMedia.matches ? 'midnight' : 'crystal') : preferences.theme
+    const nextMotion = preferences.motion === 'full' && media.matches ? 'reduced' : preferences.motion
     if (root.dataset.theme && activeTheme !== root.dataset.theme && nextMotion === 'full') {
       root.classList.add('theme-switching')
       clearTimeout(transitionTimer)
@@ -70,16 +74,17 @@ export function ThemeProvider(main: HTMLElement, dialog: HTMLDialogElement) {
       dialogEntrance?.cancel()
     }
     root.dataset.motion = nextMotion
-    name.textContent = [...theme.options].find(option => option.value === activeTheme)?.textContent ?? ''
-    toggle.textContent = activeTheme === 'crystal' || activeTheme === 'sunset' ? 'ใช้ธีมมืด' : 'ใช้ธีมสว่าง'
-    system.hidden = !media.matches || motion.value !== 'full'
+    const light = nextTheme() === 'midnight'
+    const action = light ? 'สลับเป็นโหมดมืด' : 'สลับเป็นโหมดสว่าง'
+    name.textContent = themeNames[activeTheme]
+    themeIcon.setAttribute('href', light ? '#icon-theme' : '#icon-moon')
+    toggle.setAttribute('aria-label', `${themeNames[activeTheme]}, ${action}`)
+    toggle.title = action
     changes.dispatchEvent(new Event('change'))
   }
 
   function applyPreferences(next: Preferences) {
     preferences = { ...next }
-    theme.value = next.theme
-    motion.value = next.motion
     root.dataset.accent = next.accent
     root.dataset.sidebar = next.sidebar
     root.dataset.density = next.density
@@ -105,27 +110,17 @@ export function ThemeProvider(main: HTMLElement, dialog: HTMLDialogElement) {
   restore()
   media.addEventListener('change', apply)
   themeMedia.addEventListener('change', apply)
-  theme.addEventListener('change', () => {
-    const value = theme.value as Preferences['theme']
-    applyPreferences({ ...preferences, theme: value })
-    if (quickChange) quickChange({ theme: value })
-    else remember()
-  })
-  motion.addEventListener('change', () => {
-    const value = motion.value as Preferences['motion']
-    applyPreferences({ ...preferences, motion: value })
-    if (quickChange) quickChange({ motion: value })
-    else remember()
-  })
   toggle.addEventListener('click', () => {
-    theme.value = root.dataset.theme === 'crystal' || root.dataset.theme === 'sunset' ? 'midnight' : 'crystal'
-    theme.dispatchEvent(new Event('change'))
+    const theme = nextTheme()
+    applyPreferences({ ...preferences, theme })
+    if (quickChange) quickChange({ theme })
+    else remember()
   })
   window.addEventListener('storage', event => {
     if (!quickChange && (event.key === themeKey || event.key === motionKey || event.key === null)) restore()
   })
   return {
-    appearance, applyPreferences, restore, remember,
+    applyPreferences, restore, remember,
     subscribe: (handler: () => void) => {
       changes.addEventListener('change', handler)
       return () => changes.removeEventListener('change', handler)

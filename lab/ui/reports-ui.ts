@@ -11,17 +11,27 @@ function preset(form: HTMLFormElement) {
   const today = new Date()
   const from = new Date(today)
   const period = element<HTMLSelectElement>('[name=period]', form).value
-  if (period === 'week') from.setUTCDate(from.getUTCDate() - (from.getUTCDay() + 6) % 7)
-  if (period === 'month' || period === 'year') from.setUTCDate(1)
-  if (period === 'year') from.setUTCMonth(0)
+  const recent = element<HTMLSelectElement>('[data-recent]', form).value
+  if (recent !== 'custom') {
+    from.setUTCDate(from.getUTCDate() - (Number(recent) - 1))
+    element<HTMLSelectElement>('[name=period]', form).value = 'day'
+  }
+  else {
+    if (period === 'week') from.setUTCDate(from.getUTCDate() - (from.getUTCDay() + 6) % 7)
+    if (period === 'month' || period === 'year') from.setUTCDate(1)
+    if (period === 'year') from.setUTCMonth(0)
+  }
   element<HTMLInputElement>('[name=start]', form).value = iso(from)
   element<HTMLInputElement>('[name=end]', form).value = iso(today)
 }
 
 function summary(row: ReportSeries) {
   const delta = row.total - row.previous
+  const change = row.previous ? new Intl.NumberFormat('th-TH', { style: 'percent', signDisplay: 'exceptZero', maximumFractionDigits: 1 }).format(delta / row.previous)
+    : (delta > 0 ? '+' : '') + number.format(delta)
   return '<article class="metric management-kpi"><span>' + esc(row.label) + '</span><strong>' + number.format(row.total) +
-    '</strong><small>' + (delta > 0 ? '+' : '') + number.format(delta) + ' เทียบช่วงก่อนหน้า (' + number.format(row.previous) + ')</small></article>'
+    '</strong><small><b class="' + (delta > 0 ? 'report-increase' : delta < 0 ? 'report-decrease' : '') + '">' + change +
+    '</b> เทียบช่วงก่อนหน้า (' + number.format(row.previous) + ')</small></article>'
 }
 
 function reportTable(rows: ReportSeries[]) {
@@ -64,14 +74,24 @@ function chart(outlet: HTMLElement, report: AnalyticsReport, row: ReportSeries, 
       '</strong></label><label>ช่วงก่อนหน้า <progress max="' + max + '" value="' + row.previous + '"></progress><strong>' + number.format(row.previous) + '</strong></label></div>'
     return
   }
-  if (!row.total) { outlet.innerHTML = '<div class="message">ไม่มีข้อมูลสำหรับช่วงวันที่นี้</div>'; return }
   const highest = Math.max(1, ...row.buckets)
-  const x = (i: number) => row.buckets.length === 1 ? 320 : 26 + 588 * i / (row.buckets.length - 1)
-  const y = (count: number) => 143 - 116 * count / highest
-  outlet.innerHTML = '<svg class="report-line" viewBox="0 0 640 166" aria-label="แนวโน้มตามช่วงเวลา" role="img">' +
-    [27, 85, 143].map(at => '<path class="report-gridline" d="M26 ' + at + 'H615"/>').join('') +
-    '<polyline points="' + row.buckets.map((count, i) => x(i) + ',' + y(count)).join(' ') + '"/>' +
-    row.buckets.map((count, i) => count || row.buckets.length < 30 ? '<circle cx="' + x(i) + '" cy="' + y(count) + '" r="3.5"/>' : '').join('') +
+  const top = Math.ceil(highest / 3) * 3
+  const x = (i: number) => row.buckets.length === 1 ? 348 : 49 + 568 * i / (row.buckets.length - 1)
+  const y = (count: number) => 209 - 186 * count / top
+  const path = row.buckets.reduce((d, count, i) => {
+    if (!i) return 'M' + x(i) + ' ' + y(count)
+    const center = (x(i - 1) + x(i)) / 2
+    return d + ' C' + center + ' ' + y(row.buckets[i - 1]) + ' ' + center + ' ' + y(count) + ' ' + x(i) + ' ' + y(count)
+  }, '')
+  const labelStep = Math.max(1, Math.ceil(report.periods.length / 7))
+  outlet.innerHTML = '<svg class="report-line" viewBox="0 0 640 235" aria-label="แนวโน้มตามช่วงเวลา" role="img">' +
+    '<defs><linearGradient id="report-trend-line"><stop stop-color="#78aaff"/><stop offset="1" stop-color="#bf7dfa"/></linearGradient>' +
+    '<linearGradient id="report-trend-area" x2="0" y2="1"><stop stop-color="#8e9cfb" stop-opacity=".32"/><stop offset="1" stop-color="#8e9cfb" stop-opacity="0"/></linearGradient></defs>' +
+    [top, top * 2 / 3, top / 3, 0].map(value => '<path class="report-gridline" d="M49 ' + y(value) + 'H617"/><text x="36" y="' +
+      (y(value) + 3) + '" text-anchor="end">' + number.format(value) + '</text>').join('') +
+    '<path class="report-area" d="' + path + ' L' + x(row.buckets.length - 1) + ' 209 L' + x(0) + ' 209 Z"/>' +
+    '<path class="report-trend" d="' + path + '"/>' +
+    report.periods.map((date, i) => i % labelStep === 0 ? '<text x="' + x(i) + '" y="228" text-anchor="middle">' + esc(date.slice(5)) + '</text>' : '').join('') +
     '</svg><label class="report-period-control">เลือกช่วง <select>' +
     report.periods.map((date, i) => '<option value="' + i + '">' + esc(date) + '</option>').join('') +
     '</select></label><p class="report-chart-value" role="status"></p>'
@@ -94,12 +114,14 @@ function chart(outlet: HTMLElement, report: AnalyticsReport, row: ReportSeries, 
 }
 
 export function renderReports(main: HTMLElement, api: Api) {
-  main.innerHTML = '<header class="page-head"><div><h1>รายงาน</h1><p>ภาพรวมจากข้อมูลระบบ แสดงช่วงวันที่ตาม UTC</p></div></header>' +
-    '<section class="panel management-panel"><form class="filters report-filters">' +
+  main.innerHTML = '<header class="page-head overview-head"><div><p class="management-eyebrow" lang="en">ME WORKSPACE</p>' +
+    '<h1 lang="en">Website analytics<span>.</span></h1><p>ดูแนวโน้มและตัวชี้วัดจากข้อมูลระบบตามช่วงเวลา UTC</p></div></header>' +
+    '<div class="report-results" aria-live="polite"></div><section class="panel management-panel"><form class="filters report-filters">' +
+    '<label>ช่วงเวลา <select data-recent><option value="7">7 วันที่ผ่านมา</option><option value="30">30 วันที่ผ่านมา</option><option value="custom">กำหนดเอง</option></select></label>' +
     '<label>กลุ่มเวลา <select name="period"><option value="day">รายวัน</option><option value="week">รายสัปดาห์</option>' +
     '<option value="month" selected>รายเดือน</option><option value="year">รายปี</option></select></label>' +
     '<label>เริ่ม <input type="date" name="start" required></label><label>ถึง <input type="date" name="end" required></label>' +
-    '<button type="submit" class="primary">ดูรายงาน</button></form></section><div class="report-results" aria-live="polite"></div>'
+    '<button type="submit" class="primary">ดูรายงาน</button></form></section>'
   const form = element<HTMLFormElement>('form', main)
   const results = element('.report-results', main)
   let request = 0
@@ -113,8 +135,13 @@ export function renderReports(main: HTMLElement, api: Api) {
     try {
       const result = await api<AnalyticsReport>('/api/manage/reports?' + query)
       if (id !== request || !results.isConnected) return
-      results.innerHTML = (result.series.length ? '<div class="metrics management-kpis">' + result.series.map(summary).join('') + '</div>' : '<div class="message">ยังไม่มีแหล่งข้อมูลที่บัญชีนี้เข้าถึงได้</div>') +
-        '<section class="panel management-panel report-chart-panel"><div class="panel-head"><div><h2>เปรียบเทียบช่วงเวลา</h2><p>' +
+      const featuredIds = ['Project', 'InternshipApplication', 'AiExpressSoftware']
+      const featured = [...result.series].sort((left, right) => {
+        const order = (id: string) => featuredIds.includes(id) ? featuredIds.indexOf(id) : featuredIds.length
+        return order(left.id) - order(right.id)
+      }).slice(0, 3)
+      results.innerHTML = (result.series.length ? '<div class="metrics management-kpis">' + featured.map(summary).join('') + '</div>' : '<div class="message">ยังไม่มีแหล่งข้อมูลที่บัญชีนี้เข้าถึงได้</div>') +
+        '<section class="panel management-panel report-chart-panel"><div class="panel-head"><div><h2>แนวโน้มข้อมูล</h2><p>' +
         esc(result.start) + ' ถึง ' + esc(result.end) + ' · เทียบ ' + esc(result.previousStart) + ' ถึง ' + esc(result.previousEnd) + '</p></div>' +
         (result.canExport ? '<div class="management-actions"><a class="button" href="/api/manage/reports?' + esc(query + '&format=csv') + '">CSV</a>' +
           '<a class="button" href="/api/manage/reports?' + esc(query + '&format=xlsx') + '">Excel</a><button type="button" data-print>พิมพ์ / PDF</button></div>' : '') +
@@ -169,15 +196,19 @@ export function renderReports(main: HTMLElement, api: Api) {
     } finally { if (id === request) results.setAttribute('aria-busy', 'false') }
   }
   form.onsubmit = event => { event.preventDefault(); void load() }
-  element<HTMLSelectElement>('[name=period]', form).onchange = () => { preset(form); void load() }
+  const recent = element<HTMLSelectElement>('[data-recent]', form)
+  recent.onchange = () => { if (recent.value !== 'custom') { preset(form); void load() } }
+  element<HTMLSelectElement>('[name=period]', form).onchange = () => { recent.value = 'custom'; void load() }
   const end = element<HTMLInputElement>('[name=end]', form)
   end.max = iso(new Date())
   element<HTMLInputElement>('[name=start]', form).max = end.max
   element<HTMLInputElement>('[name=start]', form).addEventListener('change', event => {
+    recent.value = 'custom'
     if (!event.isTrusted || !end.value) return
     const start = (event.currentTarget as HTMLInputElement).valueAsNumber
     if (Number.isFinite(start) && start > end.valueAsNumber) end.valueAsNumber = start
   })
+  end.onchange = () => { recent.value = 'custom' }
   // Keep the default an elapsed calendar period. The server validates every custom range.
   preset(form)
   void load()

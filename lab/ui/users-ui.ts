@@ -1,6 +1,6 @@
 import { roleName } from './account-ui.js'
 import type { Api } from './contracts.js'
-import { element, messageOf } from './dom.js'
+import { actionButton, element, icon, messageOf } from './dom.js'
 import {
   auditLabels, permissionLabels, type AuditEvent, type Grant, type ManagedUser,
   type Permission, type PermissionProfile, type PermissionResource, type ProfileRole,
@@ -173,19 +173,21 @@ function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
 }
 
 export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
-  main.innerHTML = '<header class="page-head"><div><h1>ผู้ใช้งานและสิทธิ์</h1><p>จัดการบัญชี บทบาท และการเข้าถึงระบบ</p></div></header>' +
-    '<section class="panel management-panel"><div class="management-tabs"><button type="button" data-tab="users">บัญชีผู้ใช้</button>' +
+  main.innerHTML = '<header class="page-head overview-head"><div><p class="management-eyebrow" lang="en">ME WORKSPACE</p>' +
+    '<h1 lang="en">Users &amp; permissions<span>.</span></h1><p>จัดการบัญชี บทบาท และการเข้าถึงระบบ</p></div></header>' +
+    '<section class="panel management-panel users-panel"><div class="management-tabs"><button type="button" data-tab="users">บัญชีผู้ใช้</button>' +
     '<button type="button" data-tab="profiles">บทบาทและชุดสิทธิ์</button><button type="button" data-tab="audit">ประวัติการจัดการ</button>' +
     '<a class="button" href="#requests">คำขอเข้าหลังบ้าน</a></div><div class="management-tab-content"></div></section>'
   const outlet = element('.management-tab-content', main)
   const tabs = [...main.querySelectorAll<HTMLButtonElement>('[data-tab]')]
 
   function directory() {
-    outlet.innerHTML = '<div class="panel-head"><h2>บัญชีผู้ใช้</h2><button type="button" class="primary" data-invite>เพิ่มบัญชี</button></div>' +
-      '<form class="filters"><input type="search" name="q" aria-label="ค้นหาบัญชี" placeholder="ชื่อหรืออีเมล">' +
-      '<label>สถานะ <select name="status"><option value="">ทั้งหมด</option><option value="approved">ใช้งาน</option><option value="pending">รออนุมัติ</option><option value="suspended">ระงับ</option></select></label>' +
-      '<label>บทบาท <select name="role"><option value="">ทั้งหมด</option><option value="admin">ผู้ดูแลสูงสุด</option>' +
-      roleOptions() + '</select></label><button type="submit">ค้นหา</button></form><div data-users></div>'
+    outlet.innerHTML = '<form class="filters users-filters"><label class="users-search">' + icon('search') +
+      '<input type="search" name="q" aria-label="ค้นหาบัญชี" placeholder="ค้นหาชื่อหรืออีเมล…"></label>' +
+      '<select name="status" aria-label="สถานะบัญชี"><option value="">ทุกสถานะ</option><option value="approved">ใช้งาน</option><option value="pending">รออนุมัติ</option><option value="suspended">ระงับ</option></select>' +
+      '<select name="role" aria-label="บทบาท"><option value="">ทุกบทบาท</option><option value="admin">ผู้ดูแลสูงสุด</option>' +
+      roleOptions() + '</select>' + actionButton('search', 'ค้นหา', { type: 'submit', iconOnly: true }) +
+      actionButton('add', 'เพิ่มบัญชี', { className: 'primary', attributes: 'data-invite' }) + '</form><div class="users-directory" data-users></div>'
     const form = element<HTMLFormElement>('form', outlet)
     const result = element('[data-users]', outlet)
     let page = 1
@@ -260,14 +262,20 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
       try {
         const { rows, total, size } = await ui.api<Page<ManagedUser>>('/api/manage/users?' + query)
         if (current !== version || !result.isConnected) return
-        result.innerHTML = rows.length ? '<div class="table-wrap"><table><thead><tr><th scope="col">บัญชี</th><th scope="col">บทบาท</th><th scope="col">สถานะ</th>' +
-          '<th scope="col">เข้าสู่ระบบล่าสุด</th><th scope="col">จัดการ</th></tr></thead><tbody>' + rows.map((user, index) =>
-          '<tr><td>' + html(user.email) + '<br><small>' + html([user.firstName, user.lastName].filter(Boolean).join(' ')) + '</small></td><td>' + roleName(user.role) +
-          '</td><td>' + html(stateLabel[user.status] ?? user.status) + '</td><td>' + html(format(user.lastLoginAt)) + '</td><td><div class="row-actions">' +
-          '<button type="button" data-user="' + index + '" data-action="detail">ดูข้อมูล</button>' + (user.protected ? '' :
-            '<button type="button" data-user="' + index + '" data-action="edit">แก้ไข</button>' +
-            (user.status === 'approved' ? '<button type="button" data-user="' + index + '" data-action="sessions">เพิกถอนเซสชัน</button>' +
-              (user.mailAllowed ? '<button type="button" data-user="' + index + '" data-action="reset">ส่งรหัสใหม่</button>' : '') : '')) + '</div></td></tr>').join('') +
+        result.innerHTML = rows.length ? '<div class="table-wrap"><table class="users-table"><thead><tr><th scope="col">บัญชีผู้ใช้</th><th scope="col">บทบาท</th><th scope="col">สถานะ</th>' +
+          '<th scope="col">จัดการ</th></tr></thead><tbody>' + rows.map((user, index) => {
+            const name = [user.firstName, user.lastName].filter(Boolean).join(' ')
+            const button = (key: string, symbol: string, label: string) => actionButton(symbol, label, {
+              iconOnly: true, attributes: 'data-user="' + index + '" data-action="' + key + '"',
+            })
+            return '<tr><td><div class="users-identity"><span class="users-icon">' + icon('accounts') + '</span><div><strong>' +
+              html(name || user.email) + '</strong>' + (name ? '<small>' + html(user.email) + '</small>' : '') +
+              '</div></div></td><td>' + roleName(user.role) + '<small class="users-last-login">ล่าสุด ' + html(format(user.lastLoginAt)) + '</small></td>' +
+              '<td><span class="users-status" data-status="' + html(user.status) + '">' + html(stateLabel[user.status] ?? user.status) +
+              '</span></td><td><div class="row-actions">' + button('detail', 'eye', 'ดูข้อมูล') + (user.protected ? '' :
+                button('edit', 'edit', 'แก้ไข') + (user.status === 'approved' ? button('sessions', 'revoke', 'เพิกถอนเซสชัน') +
+                  (user.mailAllowed ? button('reset', 'clear', 'ส่งรหัสใหม่') : '') : '')) + '</div></td></tr>'
+          }).join('') +
           '</tbody></table></div>' : '<div class="message">ไม่พบบัญชี</div>'
         result.insertAdjacentHTML('beforeend', '<div class="pager"><span>' + total + ' บัญชี · หน้า ' + page + '</span><div class="management-actions">' +
           '<button type="button" data-prev' + (page === 1 ? ' disabled' : '') + '>ก่อนหน้า</button><button type="button" data-next' +

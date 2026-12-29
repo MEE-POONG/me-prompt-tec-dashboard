@@ -17,13 +17,12 @@ const drawer = $<HTMLDialogElement>('#navigation-drawer')
 const mobile = window.matchMedia('(max-width: 820px)')
 const accountMenu = $<HTMLDetailsElement>('#account-menu')
 const display = ThemeProvider(main, dialog)
-const appearance = display.appearance
 const noticeMenu = $<HTMLDetailsElement>('#notice-menu')
 const noticeDot = $('.notice-dot', noticeMenu)
 const latestNotice = $('#notice-latest')
 const emptyNotice = latestNotice.textContent
 const toolbarSearch = $<HTMLButtonElement>('#toolbar-search')
-const toolbarMenus = [appearance, noticeMenu, accountMenu]
+const toolbarMenus = [noticeMenu, accountMenu]
 const signout = $<HTMLButtonElement>('#signout')
 const menu = $<HTMLButtonElement>('#menu')
 const encode = (value: string) => encodeURIComponent(value)
@@ -220,9 +219,14 @@ async function renderOverview(isCurrent: () => boolean) {
     '<div class="metric-head"><span>' + name + '</span><span class="metric-icon">' + icon(symbol) + '</span></div>' +
     (count == null ? '<strong class="skeleton" aria-hidden="true"></strong>' : '<strong>' + count + '</strong>') + '<small>' + help + '</small>'
   main.innerHTML = '<header class="page-head overview-head"><div><h1 lang="en">Company overview<span>.</span></h1>' +
-    '<p>ดูสถานะงานและจัดการข้อมูลเว็บไซต์ ใบสมัคร และคลัง AI Express</p></div></header>' +
-    '<section class="hero"><div class="hero-copy"><p lang="en">ME PROMPT TECNOLOGY <span>/ Digital Control Center</span></p>' +
-    '<h2>พื้นที่จัดการข้อมูล</h2></div><div class="me-logo-stage"></div></section>' +
+    '<p>ดูสถานะงานและจัดการข้อมูลเว็บไซต์ ใบสมัคร และคลัง AI Express</p></div>' +
+    '<time class="overview-date" datetime="' + new Date().toISOString() + '">' + icon('clock') +
+    esc(new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: display.preferences().timeZone || undefined }).format(new Date())) + '</time></header>' +
+    '<section class="hero"><div class="hero-copy"><p class="hero-eyebrow" lang="en">ME PROMPT TECNOLOGY <span>/ Digital Control Center</span></p>' +
+    '<h2 lang="en">Every idea.<br><span>One connection.</span></h2>' +
+    '<p class="hero-description">สร้างสรรค์ เชื่อมต่อ และขับเคลื่อนทุกความเป็นไปได้ของ ME</p>' +
+    actionButton('appearance', 'Explore the Prism', { attributes: 'data-prism-replay lang="en"' }) +
+    '</div><div class="me-logo-stage"></div></section>' +
     (options.length ? '<h2 class="metrics-title">ตัวชี้วัดภาพรวม</h2>' : '') +
     '<div id="metrics" class="metrics" aria-label="ตัวชี้วัดภาพรวม" aria-busy="true">' + options.map(([, , name, help, symbol]) =>
       '<article class="metric">' + metricContent(name, help, symbol) + '</article>').join('') + '</div>' +
@@ -230,7 +234,16 @@ async function renderOverview(isCurrent: () => boolean) {
     '</div><div class="shortcuts">' + shortcuts.map(model => '<a class="shortcut" href="#' + model.name + '">' +
       '<span class="shortcut-icon">' + icon(groupIcons[model.group] ?? 'website') + '</span><div><strong>' + esc(model.label) + '</strong><small>' +
       esc(model.description) + '</small></div>' + icon('arrow') + '</a>').join('') + '</div></section>'
-  MELogoAnimation($('.me-logo-stage', main), { playIntro: overviewIntroPending })
+  const logo = $('.me-logo-stage', main)
+  MELogoAnimation(logo, { playIntro: overviewIntroPending })
+  $<HTMLButtonElement>('[data-prism-replay]', main).onclick = () => {
+    const { logoMotion, dashboardMotion } = display.preferences()
+    if (document.documentElement.dataset.motion !== 'full' || !logoMotion || !dashboardMotion) {
+      notify('ฉากประกอบโลโก้จะแสดงเมื่อเปิด Full Motion และเปิดแอนิเมชันแดชบอร์ด')
+      return
+    }
+    MELogoAnimation(logo, { playIntro: true })
+  }
   overviewIntroPending = false
   const refresh = async () => {
     const outlet = $('#metrics')

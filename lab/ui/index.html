@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ME PROMPT TECNOLOGY · Digital Control Center</title>
+  <link rel="preload" href="/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/noto-sans-thai.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/file-picker.css">
   <script type="module" src="/app.js" blocking="render"></script>
@@ -25,6 +27,7 @@
     <symbol id="icon-signout" viewBox="0 0 24 24"><path d="M10 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m4 4 5 5-5 5m5-5H8"/></symbol>
     <symbol id="icon-appearance" viewBox="0 0 24 24"><path d="M12 3 2.5 12l9.5 9 9.5-9L12 3Zm0 0-4 9 4 9 4-9-4-9ZM3 12h18"/></symbol>
     <symbol id="icon-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"/></symbol>
     <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
     <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-3 7-3 9h18c0-2-3-3-3-9m-8 12a2 2 0 0 0 4 0"/></symbol>
     <defs>
@@ -95,30 +98,10 @@
             <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
             <span>ค้นหารายการ</span>
           </button>
-          <details class="appearance" id="appearance">
-            <summary aria-label="ปรับการแสดงผล">
-              <svg class="icon" aria-hidden="true"><use href="#icon-theme"/></svg>
-              <span id="theme-name" lang="en">Midnight</span>
-            </summary>
-            <div class="appearance-popover">
-              <label for="theme-select">ธีม</label>
-              <select id="theme-select" lang="en">
-                <option value="system">System</option>
-                <option value="crystal">Crystal Light</option>
-                <option value="midnight" selected>Midnight</option>
-                <option value="aurora">Aurora</option>
-                <option value="sunset">Sunset</option>
-              </select>
-              <button id="theme-toggle" type="button">ใช้ธีมสว่าง</button>
-              <label for="motion-select">การเคลื่อนไหว</label>
-              <select id="motion-select" lang="en">
-                <option value="full">Full Motion</option>
-                <option value="reduced">Reduced Motion</option>
-                <option value="off">Motion Off</option>
-              </select>
-              <small id="system-motion" hidden>ใช้การตั้งค่าลดการเคลื่อนไหวของอุปกรณ์</small>
-            </div>
-          </details>
+          <button class="appearance" id="theme-toggle" type="button" aria-label="Midnight, สลับเป็นโหมดสว่าง" title="สลับเป็นโหมดสว่าง">
+            <svg class="icon" aria-hidden="true"><use href="#icon-moon"/></svg>
+            <span id="theme-name" lang="en">Midnight</span>
+          </button>
           <details id="notice-menu" class="notice-menu">
             <summary aria-label="การแจ้งเตือน">
               <svg class="icon" aria-hidden="true"><use href="#icon-bell"/></svg>

@@ -1,3 +1,4 @@
+import { themeNames } from './appearance.js'
 import type { Api } from './contracts.js'
 import { element, messageOf } from './dom.js'
 import { defaultGeneral, preferenceOptions, type GeneralSettings, type Preferences } from './management-contracts.js'
@@ -10,13 +11,12 @@ type SettingsUI = {
   subscribe: (handler: () => void) => () => void
 }
 const workspaceThemes = [
-  ['crystal', 'Crystal Light', 'สว่าง สะอาด ทันสมัย'],
-  ['midnight', 'Midnight', 'น้ำเงินเข้มและแสงนีออน'],
-  ['aurora', 'Aurora', 'เขียวมรกตและม่วงลาเวนเดอร์'],
-  ['sunset', 'Sunset', 'โทนอบอุ่น ส้ม ชมพู ม่วง'],
+  ['crystal', 'สว่าง สะอาด ทันสมัย'],
+  ['midnight', 'น้ำเงินเข้มและแสงนีออน'],
+  ['aurora', 'เขียวมรกตและม่วงลาเวนเดอร์'],
+  ['sunset', 'โทนอบอุ่น ส้ม ชมพู ม่วง'],
 ] as const
 const options: Record<string, string> = {
-  crystal: 'Crystal Light', midnight: 'Midnight', aurora: 'Aurora', sunset: 'Sunset', system: 'ตามอุปกรณ์',
   full: 'Full Motion', reduced: 'Reduced Motion', off: 'Motion Off', standard: 'มาตรฐาน', compact: 'กระชับ',
   theme: 'ตามธีม', blue: 'ฟ้า', violet: 'ม่วง', rose: 'ชมพู', contrast: 'คอนทราสต์สูง', large: 'ใหญ่',
   th: 'ไทย', en: 'English', short: 'ย่อ', medium: 'ปานกลาง', long: 'เต็ม',
@@ -201,11 +201,11 @@ async function renderNotifications(outlet: HTMLElement, ui: SettingsUI) {
   } catch (cause) { feedback(outlet, cause) }
 }
 
-function themeCard([key, name, description]: typeof workspaceThemes[number]) {
+function themeCard([key, description]: typeof workspaceThemes[number]) {
   return '<label class="workspace-theme-option"><input type="radio" name="workspace-theme" value="' + key + '">' +
     '<span class="workspace-theme-card"><span class="workspace-theme-mini" data-preview="' + key + '" aria-hidden="true">' +
     '<span class="mini-sidebar"></span><span class="mini-hero"></span><span class="mini-content"></span></span>' +
-    '<strong lang="en">' + name + '</strong><small>' + description + '</small></span></label>'
+    '<strong lang="en">' + themeNames[key] + '</strong><small>' + description + '</small></span></label>'
 }
 
 export function renderSystemSettings(main: HTMLElement, ui: SettingsUI) {
@@ -214,7 +214,8 @@ export function renderSystemSettings(main: HTMLElement, ui: SettingsUI) {
     '<section class="panel workspace-settings-panel" aria-labelledby="workspace-appearance"><div class="workspace-panel-title"><div>' +
     '<h2 id="workspace-appearance" lang="en">Appearance</h2><p>เลือกธีมสีที่เหมาะกับคุณ</p></div>' +
     '<svg class="icon" aria-hidden="true"><use href="#icon-theme"/></svg></div>' +
-    '<fieldset class="workspace-themes" aria-labelledby="workspace-appearance">' + workspaceThemes.map(themeCard).join('') + '</fieldset>' +
+    '<fieldset class="workspace-themes" aria-labelledby="workspace-appearance">' + workspaceThemes.map(themeCard).join('') +
+    '<label class="workspace-theme-system"><input type="radio" name="workspace-theme" value="system"> ใช้ธีมตามอุปกรณ์</label></fieldset>' +
     '<div class="workspace-motion"><div><h2 lang="en">Motion experience</h2><p>ควบคุมความเคลื่อนไหวของ ME Prism และองค์ประกอบต่าง ๆ</p></div>' +
     '<select id="workspace-motion-select" aria-label="ระดับภาพเคลื่อนไหว" lang="en">' + preferenceOptions.motion.map(motion =>
       '<option value="' + motion + '">' + options[motion] + '</option>').join('') +
@@ -228,9 +229,9 @@ export function renderSystemSettings(main: HTMLElement, ui: SettingsUI) {
   const status = element('.workspace-save-status', main)
   let changeId = 0
   const sync = () => {
-    const effective = document.documentElement.dataset.theme
-    for (const input of choices.querySelectorAll<HTMLInputElement>('input')) input.checked = input.value === effective
-    motion.value = ui.preferences().motion
+    const preferences = ui.preferences()
+    for (const input of choices.querySelectorAll<HTMLInputElement>('input')) input.checked = input.value === preferences.theme
+    motion.value = preferences.motion
   }
   async function select(patch: Partial<Preferences>) {
     const id = ++changeId
@@ -240,14 +241,12 @@ export function renderSystemSettings(main: HTMLElement, ui: SettingsUI) {
       if (id === changeId) status.textContent = 'บันทึกแล้ว'
     } catch (error) { if (id === changeId) status.textContent = messageOf(error) }
   }
-  function selectTheme(event: Event) {
+  choices.onchange = event => {
     const radio = event.target
     if (!(radio instanceof HTMLInputElement) || !radio.checked) return
-    const theme = workspaceThemes.find(([key]) => key === radio.value)?.[0]
+    const theme = preferenceOptions.theme.find(value => value === radio.value)
     if (theme && theme !== ui.preferences().theme) void select({ theme })
   }
-  choices.onchange = selectTheme
-  choices.onclick = event => { if (ui.preferences().theme === 'system') selectTheme(event) }
   motion.onchange = () => {
     const next = preferenceOptions.motion.find(value => value === motion.value)
     if (next) void select({ motion: next })
