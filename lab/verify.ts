@@ -130,7 +130,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     ['Project', () => ({ slug: 'test-project', title: 'ผลงานตัวอย่าง', contentBlocks: [{ kind: 'text', text: 'ไทย' }] }), { featured: true }],
     ['ProjectImage', () => ({ id: 'test-image', projectId: ids.Project, data: examplePng }), { resourceFileId: 'fixture-resource' }],
     ['ProjectContributor', () => ({ projectId: ids.Project, personId: ids.Person }), { role: 'ออกแบบ' }],
-    ['InternshipCohort', () => ({ slug: 'test-cohort', name: 'รุ่นทดสอบ', startsOn: clock }), { endsOn: later }],
+    ['InternshipCohort', () => ({ slug: 'test-cohort', name: 'รุ่นทดสอบ', startsOn: clock }), { endsOn: later, logoUrl: 'https://images.example.test/cohort.png', logoAlt: 'โลโก้รุ่น' }],
     ['InternshipCohortMember', () => ({ cohortId: ids.InternshipCohort, personId: ids.Person }), { roleEn: 'Intern' }],
     ['Partner', () => ({ name: 'พันธมิตร' }), { websiteUrl: 'https://partner.example.test' }],
     ['Service', () => ({ name: 'บริการ' }), { icon: 'support' }],
@@ -146,6 +146,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     ['AiExpressPrompt', () => ({ title: 'พรอมต์', category: 'ทดสอบ', author: 'ผู้ทดลอง', email: 'prompt@example.test', prompt: 'input', result: 'output', image: examplePng, status: 'pending', reviewNote: '' }), { status: 'approved' }],
   ]
   ids.otherNode = (await req(records('NetworkNode'), 'POST', { name: 'ระบบ B' }, 201)).out.id
+  const storedFields = ({ projectImageIds, person, sourceName, targetName, ...row }: RecordData) => row
 
   for (const [name, payload, update] of rows) await t.test(name + ' | create, list, detail, update', async () => {
     const model = catalog.find(model => model.name === name)
@@ -156,22 +157,33 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     ids[name] = id
     assert.ok(!('tokenHash' in created) && !('passwordHash' in created))
     const row = (await req(records(name, id))).out
-    assert.deepEqual(row, created)
+    assert.deepEqual(storedFields(row), created)
     assert.ok((await req(records(name))).out.rows.some((row: RecordData) => (row[model.identifier] ?? row.id) === id))
     const changed = (await req(records(name, id), 'PATCH', update)).out
     for (const [key, value] of Object.entries(update)) assert.deepEqual(changed[key], value)
-    assert.deepEqual((await req(records(name, id))).out, changed)
+    assert.deepEqual(storedFields((await req(records(name, id))).out), changed)
   })
 
   await t.test('validation, unique indexes, relationships, filters and authorization', async () => {
     assert.equal((await req(records('Person') + '?q=%5B')).out.total, 1)
-    assert.equal((await req(records('Person') + '?q=%2E%2A')).out.total, 0)
+    const empty = (await req(records('Person') + '?q=%2E%2A')).out
+    assert.equal(empty.total, 0)
+    assert.equal(empty.unfilteredTotal, 1)
+    const edges = (await req(records('NetworkEdge') + '?q=' + encodeURIComponent('ระบบ B'))).out
+    assert.equal(edges.rows[0].sourceName, 'ระบบ A')
+    assert.equal(edges.rows[0].targetName, 'ระบบ B')
     assert.equal((await req(records('InternshipApplication') + '?filter=reviewing')).out.total, 1)
     await req(records('Project') + '?filter=reviewing', 'GET', undefined, 422)
     await req(records('Project'), 'POST', { slug: 'test-project', title: 'ซ้ำ' }, 409)
     await req(records('Person'), 'POST', { slug: 'INVALID', displayName: 'ข้อความ' }, 422)
     await req(records('ProjectContributor'), 'POST', { projectId: ids.Project, personId: ids.Person }, 409)
     await req(records('ProjectContributor'), 'POST', { projectId: ids.Project, personId: '0'.repeat(24) }, 422)
+    const contributors = (await req(records('ProjectContributor') + '?parent=' + ids.Project + '&size=1')).out
+    assert.equal(contributors.size, 1)
+    assert.equal(contributors.parent, ids.Project)
+    assert.equal(contributors.rows[0].person.displayName, 'ทีม [ทดลอง]')
+    assert.deepEqual((await req(records('ProjectContributor') + '?parent=' + '0'.repeat(24))).out.rows, [])
+    await req(records('ProjectContributor') + '?parent=invalid', 'GET', undefined, 422)
     await req(records('ProjectImage'), 'POST', { id: 'empty', projectId: ids.Project }, 422)
     await req(records('NetworkEdge', ids.NetworkEdge), 'PATCH', { targetId: ids.NetworkNode }, 422)
     await req(records('InternshipCohort', ids.InternshipCohort), 'PATCH', { endsOn: '2026-01-01T00:00:00.000Z' }, 422)
@@ -205,6 +217,9 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     const memberPath = records('InternshipCohortMember', ids.InternshipCohortMember)
     const before = (await req(path)).out
     const member = (await req(memberPath)).out
+    const members = (await req(records('InternshipCohortMember') + '?parent=' + ids.InternshipCohort)).out
+    assert.equal(members.total, 1)
+    assert.deepEqual(members.rows[0], member)
     assert.equal(before.recordCode, null)
     await req(path, 'PATCH', { id: '0'.repeat(24) }, 422)
     await req(path, 'PATCH', { recordCode: 'X'.repeat(maxRecordCodeLength + 1) }, 422)
@@ -250,10 +265,12 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.ok(!('endDate' in first.out.details))
     assert.equal((await req(base)).out.total, before + 1)
     const id = first.out.code.slice(3).toLowerCase()
+    assert.equal(first.out.id, id)
     const path = records('Person', id)
     const publicRow = (await req(path)).out
     assert.equal(publicRow.displayName, 'บุคลากร ทดสอบ')
     assert.equal(publicRow.profileAvatarUrl, first.out.photoUrl)
+    assert.equal(publicRow.personnelType, 'employee')
     assert.ok(!('personnelDetails' in publicRow) && !('profilePhoto' in publicRow) && !('email' in publicRow))
     const photo = await fetch(server.url + first.out.photoUrl, { headers: { cookie: cookie! } })
     assert.equal(photo.status, 200)
@@ -265,6 +282,9 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.equal(changed.code, first.out.code)
     assert.equal(changed.details.school, intern.school)
     assert.equal(changed.photoUrl, null)
+    const contributor = { ...details, type: 'contributor', department: '', position: '', startDate: '' }
+    await req(path + '?personnel=1', 'PATCH', { details: contributor })
+    assert.equal((await req(path)).out.personnelType, 'contributor')
     await req(first.out.photoUrl, 'GET', undefined, 404)
     cookie = (await req('/api/session', 'POST', { role: 'viewer' })).cookie
     await req(base + '?personnel=options', 'GET', undefined, 403)
@@ -358,6 +378,15 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.equal(stored.size, count)
     assert.equal(removals.length, 1)
     assert.equal((await req(records('ProjectImage', ids.ProjectImage))).out.resourceFileId, 'fixture-resource')
+    const legacyId = 'c'.repeat(24)
+    const bytes = Buffer.from(examplePng, 'base64')
+    stored.set(legacyId, { bytes, mimeType: 'image/png', model: 'ProjectImage', record: ids.ProjectImage, field: 'data' })
+    const path = records('ProjectImage', ids.ProjectImage)
+    await req(path, 'PATCH', { resourceFileId: legacyId })
+    const file = await fetch(server.url + path + '/files/data', { headers: { Cookie: cookie ?? '' } })
+    assert.equal(file.status, 200)
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes)
+    assert.deepEqual((await req(records('Project', ids.Project))).out.projectImageIds, [ids.ProjectImage])
   })
 
   for (const [name] of [...rows].reverse().filter(([name]) => name !== 'CompanyProfile')) await t.test(name + ' | delete, detail returns 404', async () => {

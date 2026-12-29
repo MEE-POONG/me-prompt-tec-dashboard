@@ -12,7 +12,7 @@ const recoverySubmitted = heading('รับคำขอแล้ว', 'หา�
 const passwordField = (name: string, label: string, autocomplete: string, minlength = '') =>
   '<div class="account-field"><label for="account-' + name + '">' + label + '</label><div class="password-box"><input type="password" id="account-' + name +
   '" name="' + name + '" autocomplete="' + autocomplete + '" maxlength="' + accountPasswordMax + '" ' + minlength +
-  ' required><button type="button" class="reveal" aria-pressed="false" aria-label="แสดง' + label + '">แสดง</button></div></div>'
+  ' placeholder="กรอก' + label + '" required><button type="button" class="reveal" aria-pressed="false" aria-label="แสดง' + label + '">แสดง</button></div></div>'
 const emailField = (autocomplete: string) => '<label class="account-field"><span>อีเมล</span><input name="email" type="email" autocomplete="' +
   autocomplete + '" maxlength="254" placeholder="name@example.com" required></label>'
 const submit = (text: string) => '<button class="primary account-submit" type="submit">' + text + '</button>'
@@ -61,8 +61,8 @@ export function renderAccount(main: HTMLElement, { session, mode, esc, api, read
   const form = setup
     ? heading('ตั้งค่าบัญชีครั้งแรก', 'ตั้งรหัสผ่านใหม่และกรอกชื่อ–นามสกุลเพื่อเข้าหลังบ้าน') +
       '<p class="verified-email">' + esc(session.account?.email) + '</p><form class="account-form">' +
-      '<div class="name-fields"><label class="account-field">ชื่อ<input name="firstName" maxlength="80" autocomplete="given-name" required></label>' +
-      '<label class="account-field">นามสกุล<input name="lastName" maxlength="80" autocomplete="family-name" required></label></div>' +
+      '<div class="name-fields"><label class="account-field">ชื่อ<input name="firstName" maxlength="80" autocomplete="given-name" placeholder="เช่น สมหญิง" required></label>' +
+      '<label class="account-field">นามสกุล<input name="lastName" maxlength="80" autocomplete="family-name" placeholder="เช่น ใจดี" required></label></div>' +
       passwordField('password', 'รหัสผ่านใหม่', 'new-password', `minlength="${accountPasswordMin}"`) +
       `<p class="field-help">อย่างน้อย ${accountPasswordMin} ตัวอักษร และต้องต่างจากรหัสผ่านชั่วคราว</p>` +
       passwordField('confirm', 'ยืนยันรหัสผ่าน', 'new-password') + feedback + submit('บันทึกและเข้าหลังบ้าน') +

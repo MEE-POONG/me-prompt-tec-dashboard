@@ -34,6 +34,8 @@ export function resourceImageMime(type: unknown): type is ResourceImageMime {
   return typeof type === 'string' && Object.hasOwn(extensions, type)
 }
 
+export const isResourceFileId = (id: unknown): id is string => typeof id === 'string' && fileId.test(id)
+
 export function resourceImage(value: unknown): ResourceImage | undefined {
   if (!value || typeof value !== 'object') return
   const { id, filename, mimeType, size, imageId } = value as Record<string, unknown>
@@ -142,6 +144,29 @@ export function resourceImages(settings: NodeJS.ProcessEnv, send: typeof fetch =
       }
       const bytes = Buffer.from(await response.arrayBuffer())
       if (bytes.byteLength !== file.size || rasterMime(bytes) !== file.mimeType) throw new ResourceImageError(502, 'ข้อมูลรูปจาก ME Resource ไม่ตรงกับไฟล์ที่บันทึก')
+      return bytes
+    },
+    async readLegacy(id: string) {
+      if (!isResourceFileId(id)) throw new ResourceImageError(404, 'ไม่พบรูปภาพ')
+      const response = await request(id + '/content', {}, randomUUID(), 10_000)
+      const size = Number(response.headers.get('content-length'))
+      const mime = response.headers.get('content-type')?.split(';')[0]
+      if (!response.ok || !resourceImageMime(mime) || !Number.isSafeInteger(size) || size < 1 || size > maxFileBytes || !response.body) {
+        await response.body?.cancel()
+        throw new ResourceImageError(response.status === 404 ? 404 : 502, 'อ่านรูปจาก ME Resource ไม่สำเร็จ')
+      }
+      const reader = response.body.getReader()
+      const bytes = Buffer.alloc(size)
+      let length = 0
+      let exceeded = false
+      try {
+        for (let part = await reader.read(); !part.done; part = await reader.read()) {
+          if (length + part.value.byteLength > size) { exceeded = true; break }
+          bytes.set(part.value, length)
+          length += part.value.byteLength
+        }
+      } finally { await reader.cancel().catch(() => {}) }
+      if (exceeded || length !== size || rasterMime(bytes) !== mime) throw new ResourceImageError(502, 'ข้อมูลรูปจาก ME Resource ไม่ถูกต้อง')
       return bytes
     },
     async remove(id: string) {

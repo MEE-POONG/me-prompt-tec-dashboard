@@ -5,11 +5,11 @@ import { validateGrants } from './permissions.ts'
 import { rasterMime } from './resource-images.ts'
 import { maxFileBase64Length, maxFileBytes, type RecordData } from './ui/contracts.ts'
 import type { PermissionResource } from './ui/management-contracts.ts'
-import { validatePersonnel, type PersonnelDetails, type PersonnelOptions, type PersonnelRecord } from './ui/personnel-contracts.ts'
+import { isPersonnelType, validatePersonnel, type PersonnelDetails, type PersonnelOptions, type PersonnelRecord } from './ui/personnel-contracts.ts'
 
 const object = (value: unknown): RecordData | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as RecordData : undefined
-const staffSelect = { id: true, displayName: true, title: true, personnelDetails: true, profilePhotoUpdatedAt: true }
+const staffSelect = { id: true, displayName: true, title: true, personnelDetails: true, profilePhotoUpdatedAt: true, photoUrl: true }
 const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 class PersonnelError extends Error {
@@ -21,10 +21,17 @@ export const profilePhotoPath = (id: string) => '/api/records/Person/' + encodeU
 export const personnelCode = (id: string) => 'ME-' + id.toUpperCase()
 
 const personnelRecord = (row: RecordData): PersonnelRecord => ({
+  id: String(row.id),
   code: personnelCode(String(row.id)),
   details: (object(row.personnelDetails)?.details as PersonnelDetails | undefined) ?? null,
   photoUrl: row.profilePhotoUpdatedAt ? profilePhotoPath(String(row.id)) : null,
+  websitePhotoUrl: typeof row.photoUrl === 'string' ? row.photoUrl : null,
 })
+
+export function personnelType(details: unknown) {
+  const type = object(object(details)?.details)?.type
+  return isPersonnelType(type) ? type : null
+}
 
 async function preparePortrait(value: unknown) {
   if (value === undefined || value === null) return value

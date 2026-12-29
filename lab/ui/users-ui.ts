@@ -131,7 +131,7 @@ function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
       const profile = rows.find(row => row.id === pick.value)
       const role = profile?.baseRole ?? pick.value as 'admin' | ProfileRole
       duplicate.disabled = role === 'admin'
-      matrix.innerHTML = '<form>' + (profile ? '<div class="filters"><label>ชื่อชุดสิทธิ์ <input name="name" required maxlength="80" value="' +
+      matrix.innerHTML = '<form>' + (profile ? '<div class="filters"><label>ชื่อชุดสิทธิ์ <input name="name" required maxlength="80" placeholder="เช่น ทีมดูแลเนื้อหา" value="' +
         html(profile.name) + '"></label><span>' + roleName(role) + '</span></div>' :
         '<p class="management-note">บทบาทมาตรฐาน · ' + roleName(role) + '</p>') +
         grantTable(resources, role, profile?.grants) + (profile ? '<div class="panel-head">' + primary('ตรวจและบันทึกสิทธิ์') + '</div>' : '') + '</form>'
@@ -169,7 +169,7 @@ function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
       const base = source?.baseRole ?? pick.value as ProfileRole
       const chooseRole = copy ? '<p class="full">' + roleName(base) + '</p>'
         : '<label>บทบาทต้นแบบ <select name="baseRole">' + roleOptions() + '</select></label>'
-      formDialog(ui, copy ? 'ทำสำเนาชุดสิทธิ์' : 'สร้างชุดสิทธิ์', '', '<label class="full">ชื่อชุดสิทธิ์ <input name="name" required maxlength="80"></label>' +
+      formDialog(ui, copy ? 'ทำสำเนาชุดสิทธิ์' : 'สร้างชุดสิทธิ์', '', '<label class="full">ชื่อชุดสิทธิ์ <input name="name" required maxlength="80" placeholder="เช่น ทีมดูแลเนื้อหา"></label>' +
         chooseRole + '<p class="full">ตรวจสอบและปรับสิทธิ์ได้หลังสร้าง</p>', 'สร้างชุดสิทธิ์', async data => {
         const baseRole = copy ? base : data.get('baseRole') as ProfileRole
         const grants: Grant[] = copy && source ? source.grants :
@@ -210,8 +210,8 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
     let version = 0
 
     element<HTMLButtonElement>('[data-invite]', outlet).onclick = () => {
-      formDialog(ui, 'เพิ่มบัญชี', 'ส่งเข้าคิวรออนุมัติ', '<label class="full">อีเมล <input name="email" type="email" required maxlength="254"></label>' +
-        '<label>ชื่อ <input name="firstName" maxlength="80"></label><label>นามสกุล <input name="lastName" maxlength="80"></label>' +
+      formDialog(ui, 'เพิ่มบัญชี', 'ส่งเข้าคิวรออนุมัติ', '<label class="full">อีเมล <input name="email" type="email" required maxlength="254" placeholder="เช่น name@example.com"></label>' +
+        '<label>ชื่อ <input name="firstName" maxlength="80" placeholder="เช่น สมหญิง"></label><label>นามสกุล <input name="lastName" maxlength="80" placeholder="เช่น ใจดี"></label>' +
         '<p class="full">อนุมัติและส่งรหัสผ่านชั่วคราวจากเมนูคำขอเข้าหลังบ้าน</p>', 'เพิ่มบัญชี', async data => {
         await ui.api('/api/manage/users', 'POST', Object.fromEntries(data))
         ui.notify('เพิ่มบัญชีรออนุมัติแล้ว')
@@ -223,8 +223,8 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
       try {
         const { rows } = await ui.api<{ rows: PermissionProfile[] }>('/api/manage/profiles')
         if (!result.isConnected) return
-        const editForm = formDialog(ui, 'แก้ไขบัญชี', user.email, '<label>ชื่อ <input name="firstName" maxlength="80" value="' + html(user.firstName) +
-          '"></label><label>นามสกุล <input name="lastName" maxlength="80" value="' + html(user.lastName) +
+        const editForm = formDialog(ui, 'แก้ไขบัญชี', user.email, '<label>ชื่อ <input name="firstName" maxlength="80" placeholder="เช่น สมหญิง" value="' + html(user.firstName) +
+          '"></label><label>นามสกุล <input name="lastName" maxlength="80" placeholder="เช่น ใจดี" value="' + html(user.lastName) +
           '"></label><label>บทบาท <select name="role">' + roleOptions(user.role) + '</select></label>' +
           '<label>สถานะ <select name="status">' + (user.status === 'pending' ? '<option value="pending">รออนุมัติ</option>' :
             ['approved', 'suspended'].map(status => '<option value="' + status + '"' + (status === user.status ? ' selected' : '') + '>' + stateLabel[status] + '</option>').join('')) +

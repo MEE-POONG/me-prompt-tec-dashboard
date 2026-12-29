@@ -257,6 +257,13 @@ td button{padding:.35rem .57rem;white-space:nowrap}
 td:first-child{font-weight:650}
 .pager{display:flex;justify-content:space-between;align-items:center;padding:.85rem 1rem;color:var(--muted);gap:.5rem}
 .pager button[disabled]{cursor:default}
+.pager:empty{display:none}
+.page-controls,.network-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem}
+.page-controls button{min-width:2.25rem;height:2.25rem;padding-inline:.48rem}
+.page-controls button[aria-current=page],.network-tabs a[aria-current=page]{color:var(--blue);background:var(--nav-active);border-color:var(--control-stroke);font-weight:700}
+.network-tabs{margin-bottom:1rem;gap:.55rem}
+.network-tabs a{padding:.52rem .85rem;border:1px solid var(--stroke);border-radius:8px;color:var(--ink);text-decoration:none;background:var(--surface)}
+.network-tabs a:hover{background:var(--surface-tint)}
 .message{padding:2rem 1.1rem;text-align:center;color:var(--muted)}
 .message p{margin:.4rem 0 .7rem}
 .error{color:var(--danger)}
@@ -293,6 +300,34 @@ dialog header p:empty{display:none}
 .person-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
 .person-avatar img[data-loaded]{opacity:1}
 .person-preview{padding:.42rem .65rem;border:1px solid var(--stroke);border-radius:8px}
+.person-picker-actions{margin-top:.15rem;justify-self:start}
+.record-images{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.42rem}
+.record-images:empty{display:none}
+.record-table-title{display:flex;align-items:center;gap:.65rem;min-width:0}
+.record-table-title>.record-images{flex:none;max-width:9rem;margin:0}
+.record-table-title>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.record-image{position:relative;display:inline-grid;place-items:center;flex:none;width:min(10rem,100%);height:6.75rem;overflow:hidden;border:1px solid var(--stroke);border-radius:8px;background:var(--paper);vertical-align:middle}
+.record-image[hidden],.record-image:not([data-image-state=loading])>.skeleton,.record-image:not([data-image-state=error])>.record-image-error{display:none}
+.record-image>.skeleton,.record-image>img{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit}
+.record-image>img{object-fit:contain;opacity:0}
+.record-image[data-image-state=loaded]>img{opacity:1}
+.record-image-error{display:grid;justify-items:center;gap:.25rem;color:var(--muted);font-size:.72rem;text-align:center;line-height:1.2}
+.record-image-error .icon{width:1.15rem;height:1.15rem}
+.record-thumb{width:2.65rem;height:2.35rem}
+.record-thumb .record-image-error span{display:none}
+.record-avatar-large{width:5rem;height:5rem;border-radius:50%}
+.record-avatar-large>img{object-fit:cover}
+.record-skeleton-thumb{width:2.65rem;height:2.35rem}
+.person-detail-photo{padding:1rem 1.15rem 0}
+.editor-saved-image{grid-column:1/-1}
+.project-gallery{border-top:1px solid var(--stroke);padding:.8rem 1.15rem 1rem}
+.project-gallery h3{margin:0;font-size:1rem}
+.project-gallery p,.gallery-item small{color:var(--muted);font-size:.85rem}
+.gallery-item{display:grid;justify-items:start;align-content:start;gap:.4rem;width:min(10rem,100%)}
+.membership-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.65rem;padding:1rem 1.15rem;color:var(--muted)}
+.member-list{margin:0;padding:0 1.15rem;list-style:none}
+.member-list li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.65rem 0;border-top:1px solid var(--stroke)}
+.membership>.pager:not(:empty){border-top:1px solid var(--stroke)}
 .personnel-sections{display:grid;padding:.9rem 1.15rem 1rem;gap:.95rem;min-width:0}
 .personnel-section{display:grid;gap:.55rem;min-width:0}
 .personnel-section+.personnel-section,.personnel-internship-inner fieldset{padding-top:.85rem;border-top:1px solid var(--stroke)}
@@ -365,9 +400,15 @@ dialog .action-tooltip{position:absolute;max-width:calc(100% - 12px);white-space
   .settings-copy h2{font-size:1rem}
   .settings-action{gap:.35rem;font-size:.83rem}
   .settings-action .icon{width:1rem;height:1rem}
+  .page-controls{justify-content:flex-end}
 }
 @media(prefers-reduced-motion:reduce){.skeleton{animation:none}}
 @media(max-width:760px){th:last-child,td:last-child{position:sticky;right:0;box-shadow:-1px 0 var(--stroke)}td:last-child{background:var(--surface)}th,td{padding:.62rem .67rem}td button{font-size:.84rem}}
+@media(max-width:760px){
+  .record-table td .row-actions:has(.row-membership){flex-wrap:wrap;width:9.5rem}
+  .record-table td .row-membership{width:100%}
+  .record-table td:first-child{min-width:10.5rem}
+}
 .account-mode #sidebar,.account-mode #menu,.account-mode .location,.account-mode .account-menu,.account-mode .notice-menu{display:none}
 .account-mode .shell-top,.account-mode .top-actions{display:contents}
 .account-mode .appearance{position:fixed;inset:1.05rem 1.1rem auto auto;z-index:5}

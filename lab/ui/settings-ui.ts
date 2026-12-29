@@ -117,8 +117,8 @@ async function renderGeneral(outlet: HTMLElement, ui: SettingsUI) {
     function add(label = '', href = '') {
       const row = document.createElement('div')
       row.className = 'fields social-row'
-      row.innerHTML = '<label>ชื่อช่องทาง <input name="label" maxlength="48" required value="' + html(label) + '"' + (ui.admin ? '' : ' readonly') +
-        '></label><label>URL <input name="href" type="url" maxlength="500" required value="' + html(href) + '"' + (ui.admin ? '' : ' readonly') +
+      row.innerHTML = '<label>ชื่อช่องทาง <input name="label" maxlength="48" required placeholder="เช่น เว็บไซต์บริษัท" value="' + html(label) + '"' + (ui.admin ? '' : ' readonly') +
+        '></label><label>URL <input name="href" type="url" maxlength="500" required placeholder="เช่น https://example.com/" value="' + html(href) + '"' + (ui.admin ? '' : ' readonly') +
         '></label>' + (ui.admin ? '<button class="danger" type="button">นำช่องทางออก</button>' : '')
       row.querySelector('button')?.addEventListener('click', () => {
         row.remove()

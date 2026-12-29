@@ -4,14 +4,14 @@ import { readFile } from 'node:fs/promises'
 import { createCatalog, type Model } from './catalog.ts'
 import { createAccountAuth, type AuthOptions } from './auth.ts'
 import { manage } from './management.ts'
-import { applyPosition, describePersonnel, getPersonnel, linkPersonnel, organization, organizationOptions, personnelAccess, personnelCode,
+import { applyPosition, describePersonnel, getPersonnel, linkPersonnel, organization, organizationOptions, personnelAccess, personnelCode, personnelType,
   profilePhotoPath, savePersonnel, selectedAccount, setPersonnelDuty, writeOrganization } from './personnel.ts'
 import { changesRestrictedField, permissionCheck, permissionResources, positionPermissionCheck, positionResources, recordPermission } from './permissions.ts'
 import { analytics, reportFile } from './reports.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
-import { companyLogoOrigin, companyLogoUrl, rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
-import { fileLimitLabel, maxFileBase64Length, maxFileBytes, maxRecordCodeLength, profileAvatarPath, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
+import { companyLogoUrl, isResourceFileId, rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
+import { fileLimitLabel, maxFileBase64Length, maxFileBytes, maxRecordCodeLength, profileAvatarPath, referencedProjectImages, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
 import { PersonnelValidationError } from './ui/personnel-contracts.ts'
 
 const assets: Record<string, [file: string, mime: string]> = {
@@ -111,8 +111,10 @@ function responseRow(model: Model, row: RecordData) {
   delete data.resourceImage
   if (model.name === 'Person') {
     data.personnelCode = personnelCode(String(row.id))
+    data.personnelType = personnelType(row.personnelDetails)
     if (row.profilePhotoUpdatedAt) data.profileAvatarUrl = profilePhotoPath(String(row.id))
     delete data.profilePhotoUpdatedAt
+    delete data.personnelDetails
   }
   if (model.name === 'AdminSession') {
     delete data.tokenHash
@@ -146,10 +148,15 @@ async function bodyOf(req: IncomingMessage, limit = defaultBodyLimit): Promise<R
 }
 
 const sessionFixtureWhere = { tokenHash: { startsWith: 'fixture:' } }
-const selectFor = (model: Model) => model.name === 'AdminSession' ? { ...model.safeSelect, tokenHash: true } : model.safeSelect
+const selectFor = (model: Model) => ({
+  ...model.safeSelect,
+  ...(model.name === 'AdminSession' && { tokenHash: true }),
+  ...(model.name === 'Person' && { personnelDetails: true }),
+})
 const idKey = (model: Model) => model.name === 'AdminSession' ? 'tokenHash' : model.identifier
 const idValue = (model: Model, id: string) => model.name === 'AdminSession' ? 'fixture:' + id : model.objectId ? id.toLowerCase() : id
 const idWhere = (model: Model, id: string) => ({ [idKey(model)]: idValue(model, id) })
+const parentFields: Record<string, string> = { ProjectContributor: 'projectId', InternshipCohortMember: 'cohortId' }
 
 type AppOptions = { port?: number; host?: string; delay?: number; fixtureRoles?: boolean; authOptions?: AuthOptions; resource?: ResourceImages }
 
@@ -182,6 +189,41 @@ export async function startApp(database: Database, {
   const clientFor = (name: string) => name.startsWith('AiExpress') ? aiExpressClient : client
   const store = (name: string, db: DatabaseTransaction = clientFor(name)) =>
     (db as unknown as Record<string, Collection<RecordData>>)[dbNames(name)]
+
+  async function browseRows(model: Model, rows: RecordData[], can: ReturnType<typeof permissionCheck>, managePersonnel: boolean) {
+    const result = rows.map(row => responseRow(model, row))
+    if (model.name === 'Person') return describePersonnel(client, result, managePersonnel)
+    if (model.name === 'Project' && can('ProjectImage', 'view') && rows.length) {
+      const images = await store('ProjectImage').findMany({
+        where: { projectId: { in: rows.map(row => row.id) } }, select: { id: true, projectId: true }, orderBy: { id: 'asc' },
+      })
+      const byProject = new Map<string, string[]>()
+      for (const image of images) {
+        const projectId = String(image.projectId)
+        const ids = byProject.get(projectId) ?? []
+        ids.push(String(image.id))
+        byProject.set(projectId, ids)
+      }
+      return result.map(row => ({ ...row, projectImageIds: byProject.get(String(row.id)) ?? [] }))
+    }
+    if (model.name === 'NetworkEdge' && can('NetworkNode', 'view') && rows.length) {
+      const ids = [...new Set(rows.flatMap(row => [row.sourceId, row.targetId]))]
+      const nodes = await store('NetworkNode').findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
+      const names = new Map(nodes.map(node => [node.id, node.name]))
+      return result.map(row => ({ ...row, sourceName: names.get(row.sourceId), targetName: names.get(row.targetId) }))
+    }
+    if ((model.name === 'ProjectContributor' || model.name === 'InternshipCohortMember') && can('Person', 'view') && rows.length) {
+      const ids = [...new Set(rows.map(row => row.personId))]
+      const people = await store('Person').findMany({ where: { id: { in: ids } }, select: {
+        id: true, displayName: true, title: true, photoUrl: true, profilePhotoUpdatedAt: true,
+      } })
+      const summaries = new Map(people.map(({ id, displayName, title, photoUrl, profilePhotoUpdatedAt }) => [
+        id, { displayName, title, photoUrl, profileAvatarUrl: profilePhotoUpdatedAt ? profilePhotoPath(String(id)) : null },
+      ]))
+      return result.map(row => ({ ...row, person: summaries.get(row.personId) }))
+    }
+    return result
+  }
 
   async function personnelAccount(data: RecordData, managePersonnel: boolean) {
     const hasEmail = Object.hasOwn(data, 'accountEmail')
@@ -259,7 +301,7 @@ export async function startApp(database: Database, {
             if (model.name === 'Person') await applyPosition(db, data)
             const row = await delegate.create({ data, select: selectFor(model) })
             if (model.name === 'Person' && accountEmail) await linkPersonnel(db, String(row.id), accountEmail)
-            return responseRow(model, row)
+            return row
           }
           if (!where || id === undefined) throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง')
           const current = await delegate.findUnique({ where, select: selectFor(model) })
@@ -267,6 +309,10 @@ export async function startApp(database: Database, {
           if (method === 'DELETE') {
             if (model.name === 'Person' && await db.backofficePersonnelLink.findUnique({ where: { assignmentKey: idValue(model, id) } })) {
               throw new HttpError(409, 'กรุณายกเลิกการผูกบัญชีหลังบ้านก่อนลบบุคลากร')
+            }
+            if (model.name === 'ProjectImage') {
+              const project = await store('Project', db).findUnique({ where: { id: current.projectId }, select: { coverUrl: true, contentBlocks: true } })
+              if (project && referencedProjectImages(project).has(id)) throw new HttpError(409, 'กรุณานำรูปออกจากภาพปกหรือเนื้อหาผลงานก่อนลบไฟล์')
             }
             for (const child of catalog) {
               for (const field of child.fields.filter(field => field.relation === model.name)) {
@@ -301,7 +347,7 @@ export async function startApp(database: Database, {
               await linkPersonnel(db, String(current.id), accountEmail)
             }
           }
-          return responseRow(model, await delegate.update({ where, data, select: selectFor(model) }))
+          return delegate.update({ where, data, select: selectFor(model) })
         })
       } catch (error) {
         if (uploaded && recordId) {
@@ -321,7 +367,7 @@ export async function startApp(database: Database, {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Content-Security-Policy', `default-src 'self'; img-src 'self' ${companyLogoOrigin}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`)
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     const send = (status: number, value: unknown) => {
       res.writeHead(status, value === null ? {} : { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(value === null ? undefined : JSON.stringify(value))
@@ -488,13 +534,17 @@ export async function startApp(database: Database, {
           return res.end(image)
         }
         if (!id || !model.fields.some(field => field.name === fileKey && field.type === 'Bytes')) throw new HttpError(404, 'ไม่พบรูปภาพ')
-        const record = await store(model.name).findUnique({ where: idWhere(model, id), select: { [fileKey]: true, resourceImage: true } })
+        const record = await store(model.name).findUnique({ where: idWhere(model, id), select: {
+          [fileKey]: true, resourceImage: true, ...(model.name === 'ProjectImage' && { resourceFileId: true }),
+        } })
         const uploaded = resourceImage(record?.resourceImage)
         if (model.name === 'CompanyProfile' && fileKey === 'logoData' && uploaded?.imageId) {
           res.writeHead(302, { Location: companyLogoUrl(uploaded.imageId) })
           return res.end()
         }
-        const bytes = uploaded ? await resource.read(uploaded) : record?.[fileKey]
+        const legacy = record?.[fileKey]
+        const bytes = uploaded ? await resource.read(uploaded) : legacy instanceof Uint8Array ? legacy :
+          isResourceFileId(record?.resourceFileId) ? await resource.readLegacy(record.resourceFileId) : null
         if (!(bytes instanceof Uint8Array)) throw new HttpError(404, 'ไม่พบรูปภาพ')
         const mime = uploaded?.mimeType ?? rasterMime(bytes)
         if (!mime) throw new HttpError(404, 'ไม่พบรูปภาพ')
@@ -518,7 +568,8 @@ export async function startApp(database: Database, {
           data = fields
         }
         const row = await mutate(model, method, id || undefined, data, accountEmail)
-        return send(method === 'POST' ? 201 : 200, model.name === 'Person' && row ? (await describePersonnel(client, [row], managePersonnel))[0] : row)
+        const result = row && responseRow(model, row)
+        return send(method === 'POST' ? 201 : 200, model.name === 'Person' && result ? (await describePersonnel(client, [result], managePersonnel))[0] : result)
       }
       if (method === 'DELETE' && id) return send(204, await mutate(model, method, id))
       if (method !== 'GET') throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
@@ -527,8 +578,7 @@ export async function startApp(database: Database, {
       if (id) {
         const row = await delegate.findUnique({ where: idWhere(model, id), select: selectFor(model) })
         if (!row) throw new HttpError(404, 'ไม่พบรายการ')
-        const result = responseRow(model, row)
-        return send(200, model.name === 'Person' ? (await describePersonnel(client, [result], managePersonnel))[0] : result)
+        return send(200, (await browseRows(model, [row], can, managePersonnel))[0])
       }
       const q = (url.searchParams.get('q') || '').trim().slice(0, 100)
       const search = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -538,15 +588,32 @@ export async function startApp(database: Database, {
       const page = Math.max(1, Math.min(100000, Number.parseInt(url.searchParams.get('page') ?? '', 10) || 1))
       const size = Math.max(1, Math.min(100, Number.parseInt(url.searchParams.get('size') ?? '', 10) || 20))
       const searchFields = model.fields.filter(field => field.type === 'String' && !field.objectId && !field.choices && field.name !== 'positionId' &&
-        (model.columns.includes(field.name) || field.name === model.title || model.name === 'Person' && field.name === 'title'))
+        (model.columns.includes(field.name) || field.name === model.title || model.name === 'Person' && field.name === 'title' ||
+         model.name === 'NetworkEdge' && field.name === 'labelEn'))
+      const parent = url.searchParams.get('parent')
+      const parentField = parentFields[model.name]
+      const parentModel = parentField && model.fields.find(field => field.name === parentField)?.relation
+      if (parent !== null) {
+        if (!parentModel || !/^[a-f0-9]{24}$/i.test(parent)) throw new HttpError(422, 'รหัสรายการหลักไม่ถูกต้อง')
+        if (!can(parentModel, 'view')) throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์ดูรายการหลัก')
+      }
+      const scope = { ...(model.name === 'AdminSession' && sessionFixtureWhere), ...(parent && { [parentField]: parent.toLowerCase() }) }
+      const matches: RecordData[] = q ? searchFields.map(field => ({ [field.name]: { contains: search, mode: 'insensitive' } })) : []
+      if (q && model.name === 'NetworkEdge' && can('NetworkNode', 'view')) {
+        const nodes = await store('NetworkNode').findMany({ where: { name: { contains: search, mode: 'insensitive' } }, select: { id: true } })
+        const ids = nodes.map(node => node.id)
+        if (ids.length) matches.push({ sourceId: { in: ids } }, { targetId: { in: ids } })
+      }
       const where = {
-        ...(model.name === 'AdminSession' && sessionFixtureWhere), ...(filter && { status: filter }),
-        ...(q && searchFields.length ? { OR: searchFields.map(field => ({ [field.name]: { contains: search, mode: 'insensitive' } })) } : {}),
+        ...scope, ...(filter && { status: filter }),
+        ...(matches.length ? { OR: matches } : {}),
       }
       const orderBy = { [idKey(model)]: 'asc' }
-      const [rows, total] = await Promise.all([delegate.findMany({ where, select: selectFor(model), orderBy, skip: (page - 1) * size, take: size }), delegate.count({ where })])
-      const result = rows.map(row => responseRow(model, row))
-      return send(200, { rows: model.name === 'Person' ? await describePersonnel(client, result, managePersonnel) : result, total, page, size, searchable: searchFields.length > 0 })
+      const [rows, total, unfilteredTotal] = await Promise.all([
+        delegate.findMany({ where, select: selectFor(model), orderBy, skip: (page - 1) * size, take: size }), delegate.count({ where }),
+        matches.length || filter ? delegate.count({ where: scope }) : undefined,
+      ])
+      return send(200, { rows: await browseRows(model, rows, can, managePersonnel), total, unfilteredTotal, parent: parent?.toLowerCase(), page, size, searchable: searchFields.length > 0 })
     } catch (error) {
       if (res.headersSent) return res.end()
       if (error instanceof PersonnelValidationError) return send(422, { error: error.message, field: error.field })

@@ -133,6 +133,8 @@ model InternshipCohort {
   slug        String                   @unique
   name        String
   description String                   @default("")
+  logoUrl     String?
+  logoAlt     String?
   startsOn    DateTime
   endsOn      DateTime?
   publishedAt DateTime?

@@ -1,13 +1,15 @@
 import { fileLimitLabel, maxFileBytes, type Api } from './contracts.js'
 import { actionButton, element, escapeLabel, fileBase64, filePicker, icon, installFilePickers, messageOf, showAccountAvatar } from './dom.js'
 import { profileSkillLimit, type Department, type Organization, type PersonalProfile, type Position } from './management-contracts.js'
-import { personnelLabels, personnelStatuses, personnelTypes, PersonnelValidationError, validatePersonnel,
-  type PersonnelDetails, type PersonnelField, type PersonnelOptions, type PersonnelRecord } from './personnel-contracts.js'
+import { needsWorkDetails, personnelLabels, personnelStatuses, personnelTypes, PersonnelValidationError, validatePersonnel,
+  type PersonnelDetails, type PersonnelField, type PersonnelOptions, type PersonnelRecord, type PersonnelType } from './personnel-contracts.js'
+import { imageUrl, recordImage } from './record-fields.js'
 import { enforceGrantView, formDialog, grantTable, html, readGrants, type ManagementDialog } from './users-ui.js'
 
 type PersonnelEditor = {
-  outlet: HTMLElement; api: Api; id?: string; active: () => boolean; cancel: () => void; saved: (code: string) => Promise<void>
+  outlet: HTMLElement; api: Api; id?: string; active: () => boolean; cancel: () => void; saved: (record: PersonnelRecord) => Promise<void>
   assignment?: { linkAccount: boolean }
+  initialType?: PersonnelType
 }
 
 const organizationPath = '/api/manage/organization'
@@ -29,6 +31,7 @@ export function personnelPositionField({ departments, positions }: Organization,
 
 export function personnelAccountField(email?: unknown) {
   return '<label class="full"><span id="personnel-account-label">อีเมลบัญชีหลังบ้าน</span><input name="accountEmail" type="email" maxlength="254"' +
+    ' placeholder="เช่น name@example.com"' +
     ' aria-labelledby="personnel-account-label" aria-describedby="personnel-account-hint" value="' + html(email) +
     '"><small id="personnel-account-hint">เมื่อผูกบัญชีแล้ว สิทธิ์เข้าถึงจะอ้างอิงจากตำแหน่งที่เลือก</small></label>'
 }
@@ -47,10 +50,20 @@ export function installPersonnelPositionHint(form: HTMLFormElement) {
   return update
 }
 
-const fieldTitle = (name: PersonnelField, required: boolean) => personnelLabels[name] + (required ? ' <span aria-hidden="true">*</span>' : '')
+const personnelExamples: Partial<Record<PersonnelField, string>> = {
+  prefix: 'เช่น นาย นาง หรือ นางสาว', nickname: 'เช่น นุ่น', firstName: 'เช่น สมหญิง', lastName: 'เช่น ใจดี',
+  phone: 'เช่น 081-234-5678', email: 'เช่น name@example.com', department: 'เช่น ทีมพัฒนาเว็บไซต์',
+  position: 'เช่น นักออกแบบผลิตภัณฑ์', school: 'เช่น มหาวิทยาลัยเชียงใหม่', major: 'เช่น วิทยาการคอมพิวเตอร์',
+  studentCode: 'เช่น 660123456',
+}
+const workFields = new Set<PersonnelField>(['department', 'position', 'startDate'])
+const requiredMark = (name: PersonnelField) => ' <span aria-hidden="true"' + (workFields.has(name) ? ' data-work-required' : '') + '>*</span>'
+const fieldTitle = (name: PersonnelField, required: boolean) => personnelLabels[name] + (required ? requiredMark(name) : '')
 const textInput = (name: PersonnelField, details: PersonnelDetails | null, required = false, type = 'text', attributes = '') =>
   '<label><span>' + fieldTitle(name, required) + '</span><input type="' + type + '" name="' + name + '" value="' +
-  escapeLabel(details?.[name] ?? '') + '"' + (required ? ' required' : '') + (attributes ? ' ' + attributes : '') + '></label>'
+  escapeLabel(details?.[name] ?? '') + '"' + (required ? ' required' : '') + (attributes ? ' ' + attributes : '') +
+  (type === 'date' ? ' aria-describedby="hint-' + name + '"><small id="hint-' + name + '">เลือก' + personnelLabels[name] + 'จากปฏิทิน</small>' :
+    ' placeholder="' + (personnelExamples[name] ?? 'กรอก' + personnelLabels[name]) + '">') + '</label>'
 
 function selectField(name: PersonnelField, labels: Record<string, string>, value: string) {
   return '<label><span>' + fieldTitle(name, true) + '</span><select name="' + name + '" required><option value="">เลือก' + personnelLabels[name] + '</option>' +
@@ -64,19 +77,21 @@ function organizationField(name: 'department' | 'position', values: string[], se
     '</span><select name="' + name + '" required><option value="">เลือก' + label + '</option>' + values.map(value =>
       '<option value="' + escapeLabel(value) + '"' + (value === selected ? ' selected' : '') + '>' + escapeLabel(value) + '</option>').join('') +
     '<option value="" data-custom' + (custom ? ' selected' : '') + '>ระบุ' + label + '</option></select></label><label data-organization-custom' +
-    (custom ? '' : ' hidden') + '><span>ชื่อ' + label + ' <span aria-hidden="true">*</span></span><input name="' + name + 'Custom" maxlength="120" value="' +
+    (custom ? '' : ' hidden') + '><span>ชื่อ' + label + requiredMark(name) + '</span><input name="' + name + 'Custom" maxlength="120" placeholder="' + personnelExamples[name] + '" value="' +
     escapeLabel(custom ? selected : '') + '"' + (custom ? ' required' : ' disabled') + '></label></div>'
 }
 
 const sectionTitle = (glyph: string, title: string) => '<h3>' + icon(glyph) + '<span>' + title + '</span></h3>'
 
-function editorMarkup(person: PersonnelRecord | null, options: PersonnelOptions, assignmentFields: string) {
+function editorMarkup(person: PersonnelRecord | null, options: PersonnelOptions, assignmentFields: string, initialType?: PersonnelType) {
   const details = person?.details ?? null
+  const storedPhoto = imageUrl(person?.photoUrl)
+  const websitePhoto = imageUrl(person?.websitePhotoUrl)
   return '<form class="personnel-editor"><div class="personnel-sections">' +
     '<section class="personnel-section">' + sectionTitle('personnel-user', 'ข้อมูลส่วนบุคคล') +
-    '<div class="fields">' + (person?.photoUrl ? '<div class="full personnel-saved-photo"><img src="' + escapeLabel(person.photoUrl) +
-      '" width="44" height="44" alt=""><span>รูปโปรไฟล์ที่บันทึกไว้</span></div>' : '') +
-    filePicker({ name: 'profilePhoto', label: 'รูปโปรไฟล์', nullable: true }, person?.photoUrl ? 'รูปโปรไฟล์เดิม' : '') +
+    '<div class="fields">' + (storedPhoto ? '<div class="full personnel-saved-photo">' + recordImage(storedPhoto, 'รูปโปรไฟล์ที่บันทึกไว้', 'record-avatar-large') + '<span>รูปโปรไฟล์ที่บันทึกไว้</span></div>' : '') +
+    (websitePhoto && websitePhoto !== storedPhoto ? '<div class="full personnel-saved-photo">' + recordImage(websitePhoto, 'รูปจาก URL บนเว็บไซต์', 'record-avatar-large') + '<span>รูปจาก URL บนเว็บไซต์</span></div>' : '') +
+    filePicker({ name: 'profilePhoto', label: 'รูปโปรไฟล์', nullable: true }, storedPhoto ? 'รูปโปรไฟล์เดิม' : '') +
     textInput('prefix', details, false, 'text', 'autocomplete="honorific-prefix" maxlength="40"') +
     textInput('nickname', details, false, 'text', 'autocomplete="nickname" maxlength="60"') +
     textInput('firstName', details, true, 'text', 'autocomplete="given-name" maxlength="120"') +
@@ -87,7 +102,7 @@ function editorMarkup(person: PersonnelRecord | null, options: PersonnelOptions,
     '<section class="personnel-section">' + sectionTitle('personnel-work', 'ข้อมูลการทำงาน') + '<div class="fields">' +
     '<label><span>รหัสบุคลากร</span><input id="personnel-code" readonly value="' + escapeLabel(person?.code ?? '') +
     '" placeholder="ระบบจะสร้างเมื่อบันทึก"' + (person?.code ? ' lang="en"' : '') + '></label>' +
-    selectField('type', personnelTypes, details?.type ?? '') + organizationField('department', options.departments, details?.department ?? '') +
+    selectField('type', personnelTypes, details?.type ?? initialType ?? '') + organizationField('department', options.departments, details?.department ?? '') +
     organizationField('position', options.positions, details?.position ?? '') + textInput('startDate', details, true, 'date') +
     selectField('status', personnelStatuses, details?.status ?? 'active') + '</div></section>' +
     '<div class="personnel-internship" data-internship><div class="personnel-internship-inner"><fieldset class="personnel-section">' +
@@ -99,7 +114,7 @@ function editorMarkup(person: PersonnelRecord | null, options: PersonnelOptions,
     actionButton('personnel-save', 'บันทึกข้อมูล', { type: 'submit', className: 'primary' }) + '</div></form>'
 }
 
-export async function renderPersonnelEditor({ outlet, api, id, active, cancel, saved, assignment }: PersonnelEditor) {
+export async function renderPersonnelEditor({ outlet, api, id, active, cancel, saved, assignment, initialType }: PersonnelEditor) {
   const base = '/api/records/Person'
   const path = base + (id ? '/' + encodeURIComponent(id) : '') + '?personnel=1'
   outlet.innerHTML = '<div class="message" role="status">กำลังเตรียมฟอร์มบุคลากร…</div>' +
@@ -124,7 +139,7 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
   if (!active()) return
   const assignmentFields = organization ? '<section class="personnel-section">' + sectionTitle('accounts', 'สิทธิ์บัญชีหลังบ้าน') +
     '<div class="fields">' + personnelPositionField(organization) + (assignment?.linkAccount ? personnelAccountField() : '') + '</div></section>' : ''
-  outlet.innerHTML = editorMarkup(record, options, assignmentFields)
+  outlet.innerHTML = editorMarkup(record, options, assignmentFields, initialType)
   const form = element<HTMLFormElement>('form', outlet)
   const submit = element<HTMLButtonElement>('button[type=submit]', form)
   const cancelButton = element<HTMLButtonElement>('[data-personnel-cancel]', form)
@@ -148,6 +163,10 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
   const constrainEndDate = () => { endDate.min = startDate.value }
   startDate.addEventListener('input', constrainEndDate)
   constrainEndDate()
+  const syncWorkFields = [() => {
+    startDate.required = needsWorkDetails(type.value)
+    for (const mark of form.querySelectorAll<HTMLElement>('[data-work-required]')) mark.hidden = !startDate.required
+  }]
   for (const group of form.querySelectorAll<HTMLElement>('[data-organization]')) {
     const select = element<HTMLSelectElement>('select', group)
     const custom = element('[data-organization-custom]', group)
@@ -156,12 +175,15 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
       const on = !!select.selectedOptions[0]?.hasAttribute('data-custom')
       custom.hidden = !on
       input.disabled = !on
-      input.required = on
-      select.required = !on
+      input.required = on && needsWorkDetails(type.value)
+      select.required = !on && needsWorkDetails(type.value)
     }
     select.addEventListener('change', sync)
-    sync()
+    syncWorkFields.push(sync)
   }
+  const updateWorkFields = () => syncWorkFields.forEach(sync => sync())
+  type.addEventListener('change', updateWorkFields)
+  updateWorkFields()
   installFilePickers(form)
   installPersonnelPositionHint(form)
   cancelButton.onclick = cancel
@@ -200,7 +222,7 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
       const positionId = data.positionId || undefined
       const accountEmail = typeof data.accountEmail === 'string' ? data.accountEmail.trim() || undefined : undefined
       const result = await api<PersonnelRecord>(path, id ? 'PATCH' : 'POST', { details, submissionId, profilePhoto, positionId, accountEmail })
-      if (active()) await saved(result.code)
+      if (active()) await saved(result)
     } catch (error) { if (active()) feedback.textContent = messageOf(error) }
     finally {
       if (active()) {
@@ -232,7 +254,7 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
   let selected = ''
 
   function departmentForm(department?: Department) {
-    formDialog(ui, department ? 'แก้ไขแผนก' : 'เพิ่มแผนก', '', '<label class="full">ชื่อแผนก <input name="name" maxlength="80" required value="' +
+    formDialog(ui, department ? 'แก้ไขแผนก' : 'เพิ่มแผนก', '', '<label class="full">ชื่อแผนก <input name="name" maxlength="80" required placeholder="เช่น ทีมพัฒนาเว็บไซต์" value="' +
       html(department?.name) + '"></label>', 'บันทึกแผนก', async data => {
       const saved = await ui.api<{ id: string }>('/api/manage/departments', department ? 'PATCH' : 'POST', { ...department, name: data.get('name') })
       selected = saved.id
@@ -246,7 +268,7 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
     const { departments, resources } = directory
     const current = position?.departmentId ?? department.id
     const form = formDialog(ui, position ? 'แก้ไขตำแหน่งและสิทธิ์' : 'เพิ่มตำแหน่ง', department.name,
-      '<label>ชื่อที่ใช้ในแผนก <input name="name" required maxlength="80" value="' + html(position?.name) + '"></label>' +
+      '<label>ชื่อที่ใช้ในแผนก <input name="name" required maxlength="80" placeholder="เช่น นักออกแบบผลิตภัณฑ์" value="' + html(position?.name) + '"></label>' +
       '<label>แผนก <select name="departmentId" required>' + departments.map(dept => '<option value="' + html(dept.id) +
         '"' + (dept.id === current ? ' selected' : '') + '>' + html(dept.name) + '</option>').join('') + '</select></label>' +
       '<div class="full position-grants"><h3>สิทธิ์ตามหน้าและการทำงาน</h3><p>สิทธิ์ที่เลือกจะมีผลกับทุกบัญชีที่ผูกกับตำแหน่งนี้</p>' +
@@ -347,7 +369,7 @@ export async function renderPersonalProfile(main: HTMLElement, api: Api, updateA
 
   function draw(profile: PersonalProfile) {
     const nameField = (key: 'firstName' | 'lastName', label: string, autocomplete: string) => '<label>' + label + ' <input name="' + key +
-      '" value="' + html(profile[key]) + '" autocomplete="' + autocomplete + '" maxlength="80" required></label>'
+      '" value="' + html(profile[key]) + '" autocomplete="' + autocomplete + '" placeholder="' + personnelExamples[key] + '" maxlength="80" required></label>'
     const skillField = (key: 'codingSkills' | 'skills', label: string, example: string) => '<label class="full">' + label + ' <textarea name="' + key +
       '" rows="4" maxlength="' + profileSkillLimit + '" placeholder="' + example + '">' + html(profile[key]) + '</textarea></label>'
     outlet.innerHTML = '<div class="panel-head"><h2>ข้อมูลส่วนตัว</h2></div><form>' + photoMarkup + '<div class="fields">' + nameField('firstName', 'ชื่อ', 'given-name') +
