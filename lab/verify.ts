@@ -10,7 +10,7 @@ import { startDatabase } from './database.ts'
 import type { Collection } from './database-types.ts'
 import { resourceImages } from './resource-images.ts'
 import { startApp } from './server.ts'
-import { maxFileBytes, type CatalogEntry, type RecordData } from './ui/contracts.ts'
+import { maxFileBytes, maxRecordCodeLength, type CatalogEntry, type RecordData } from './ui/contracts.ts'
 
 const clock = '2027-01-10T08:30:00.000Z'
 const later = '2027-01-11T09:30:00.000Z'
@@ -194,6 +194,36 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     await req(records('InternshipApplication'), 'GET', undefined, 403)
     assert.equal((await req('/api/overview')).out.applications, null)
     cookie = (await req('/api/session', 'POST', { role: 'admin' })).cookie
+  })
+
+  await t.test('InternshipCohort | edit and clear the displayed code while preserving member links', async () => {
+    const cohort = catalog.find(model => model.name === 'InternshipCohort')
+    const code = cohort?.fields.find(field => field.name === 'recordCode')
+    assert.equal(cohort?.identifier, 'id')
+    assert.ok(code?.nullable && !code.id && !code.required)
+    const path = records('InternshipCohort', ids.InternshipCohort)
+    const memberPath = records('InternshipCohortMember', ids.InternshipCohortMember)
+    const before = (await req(path)).out
+    const member = (await req(memberPath)).out
+    assert.equal(before.recordCode, null)
+    await req(path, 'PATCH', { id: '0'.repeat(24) }, 422)
+    await req(path, 'PATCH', { recordCode: 'X'.repeat(maxRecordCodeLength + 1) }, 422)
+    await req(path, 'PATCH', { recordCode: 'รหัส\nสองบรรทัด' }, 422)
+
+    cookie = (await req('/api/session', 'POST', { role: 'editor' })).cookie
+    const updated = (await req(path, 'PATCH', { recordCode: '  CO-OP-SS7  ' })).out
+    assert.equal(updated.recordCode, 'CO-OP-SS7')
+    assert.equal(updated.id, before.id)
+    assert.equal(updated.slug, before.slug)
+    assert.equal((await req(path)).out.recordCode, updated.recordCode)
+    assert.deepEqual((await req(memberPath)).out, member)
+
+    cookie = (await req('/api/session', 'POST', { role: 'viewer' })).cookie
+    await req(path, 'PATCH', { recordCode: null }, 403)
+    cookie = (await req('/api/session', 'POST', { role: 'admin' })).cookie
+    const cleared = (await req(path, 'PATCH', { recordCode: null })).out
+    assert.equal(cleared.recordCode, null)
+    assert.equal(cleared.id, before.id)
   })
 
   await t.test('CompanyProfile | use the website key, prevent a second record, and preserve the existing profile', async () => {

@@ -1,5 +1,6 @@
 export const maxFileBytes = 5 * 1024 * 1024
 export const fileLimitLabel = maxFileBytes / (1024 * 1024) + ' MB'
+export const maxRecordCodeLength = 120
 export const googleRequestPath = '/api/account/request/google'
 export const googleNotices = {
   loginFailed: 'google',

@@ -26,7 +26,7 @@ const modelInfo: Record<string, [label: string, group: string, description: stri
 
 export type Model = ReturnType<typeof createCatalog>[number]
 const labels: Record<string, string> = {
-  id: 'รหัสรายการ', key: 'คีย์ประจำรายการ', name: 'ชื่อ', slug: 'ชื่อย่อใน URL', headline: 'หัวเรื่อง', headlineAccent: 'คำเน้นในหัวเรื่อง',
+  id: 'รหัสรายการ', recordCode: 'รหัสรายการ', key: 'คีย์ประจำรายการ', name: 'ชื่อ', slug: 'ชื่อย่อใน URL', headline: 'หัวเรื่อง', headlineAccent: 'คำเน้นในหัวเรื่อง',
   summary: 'สรุปย่อ', description: 'รายละเอียด', logoUrl: 'URL โลโก้', logoData: 'ข้อมูลไฟล์โลโก้', logoAlt: 'คำอธิบายโลโก้',
   contactEmail: 'อีเมลติดต่อ', contactPhone: 'เบอร์โทร', contactAddress: 'ที่อยู่', contactUrl: 'URL ติดต่อ', english: 'ข้อมูลภาษาอังกฤษ (JSON)',
   th: 'ข้อความภาษาไทย', en: 'ข้อความภาษาอังกฤษ', filename: 'ชื่อไฟล์', mime: 'ชนิดไฟล์ (MIME)', data: 'ข้อมูลไฟล์',
@@ -80,9 +80,12 @@ export function createCatalog(models: readonly DMMF.Model[], source: string) {
         let choices = enumValues[field.type]
         if (name === 'AdminMember' && field.name === 'status') choices = ['pending', 'approved', 'suspended']
         if (name === 'PasswordChallenge' && field.name === 'purpose') choices = ['invite', 'reset']
-        if (!labels[field.name]) throw new Error('ขาดคำอธิบายช่อง ' + name + '.' + field.name)
+        let fieldLabel = labels[field.name]
+        if (!fieldLabel) throw new Error('ขาดคำอธิบายช่อง ' + name + '.' + field.name)
+        if (name === 'Person' && field.name === 'title') fieldLabel = 'ตำแหน่ง'
+        if (name === 'InternshipCohort' && field.isId) fieldLabel = 'รหัสอ้างอิงในระบบ'
         return {
-          name: field.name, label: name === 'Person' && field.name === 'title' ? 'ตำแหน่ง' : labels[field.name],
+          name: field.name, label: fieldLabel,
           type: field.type, allowEmpty: field.name === 'reviewNote', required: field.isRequired && !field.hasDefaultValue, nullable: !field.isRequired,
           id: field.isId, generated: field.isId && field.hasDefaultValue, objectId: line?.includes('@db.ObjectId') ?? false,
           relation: links[field.name], choices, url: /Url$/.test(field.name), email: /email$/i.test(field.name),

@@ -9,7 +9,7 @@ import { analytics, reportFile } from './reports.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
 import { companyLogoOrigin, companyLogoUrl, rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
-import { fileLimitLabel, maxFileBytes, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
+import { fileLimitLabel, maxFileBytes, maxRecordCodeLength, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
 
 const assets: Record<string, [file: string, mime: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -66,6 +66,11 @@ function convert(field: CatalogField, value: unknown) {
   }
   if (typeof value !== 'string') return invalid('ต้องเป็นข้อความ')
   const text = value.trim()
+  if (field.name === 'recordCode') {
+    if (text.length > maxRecordCodeLength) invalid('ยาวเกิน ' + maxRecordCodeLength + ' ตัวอักษร')
+    if (/[\u0000-\u001f\u007f]/.test(text)) invalid('ต้องเป็นข้อความบรรทัดเดียว')
+    return text || null
+  }
   if ((field.required || field.id) && field.name !== 'reviewNote' && !text) invalid('ต้องกรอก')
   if (field.type === 'DateTime') {
     const date = new Date(text)

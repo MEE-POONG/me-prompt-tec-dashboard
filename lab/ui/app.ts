@@ -1,7 +1,7 @@
 import { renderAccount, renderRequests, roleName, showAccountLoading } from './account-ui.js'
 import { ThemeProvider } from './appearance.js'
 import { actionButton, element as $, filePicker, icon, installActionTooltips, installFilePickers, messageOf } from './dom.js'
-import { fileLimitLabel, googleNotices, maxFileBytes, type CatalogEntry, type CatalogField, type RecordData, type RecordPage, type Role, type Session } from './contracts.js'
+import { fileLimitLabel, googleNotices, maxFileBytes, maxRecordCodeLength, type CatalogEntry, type CatalogField, type RecordData, type RecordPage, type Role, type Session } from './contracts.js'
 import { deactivateMELogoAnimation, MELogoAnimation } from './me-logo-animation.js'
 import { managementLabels, permissionForField, type ManagementAccess, type Preferences, type SavedPreferences } from './management-contracts.js'
 import { renderReports } from './reports-ui.js'
@@ -288,6 +288,28 @@ type EditorTarget = {
   saved: () => Promise<void>
 }
 
+type RelationOption = { id: string; value: string; label: string }
+
+function cohortOptions(model: CatalogEntry, rows: RecordData[]): RelationOption[] {
+  const options = rows.map(row => {
+    const id = getId(model, row)
+    return { id, value: String(row.recordCode ?? id).trim() || id, label: String(row[model.title] || id), slug: String(row.slug || id) }
+  })
+  const counts = new Map<string, number>()
+  for (const { value } of options) counts.set(value, (counts.get(value) ?? 0) + 1)
+  const identifiers = new Set(options.map(option => option.id.toLowerCase()))
+  const reserved = new Set(counts.keys())
+  return options.map(({ id, value, label, slug }) => {
+    if (value !== id && (counts.get(value) !== 1 || identifiers.has(value.toLowerCase()))) {
+      const suffix = ' · ' + slug
+      value += suffix
+      while (reserved.has(value)) value += suffix
+      reserved.add(value)
+    }
+    return { id, value, label }
+  })
+}
+
 function openEditor(model: CatalogEntry, row: RecordData | null, refresh: () => Promise<void>) {
   const token = showDialog(row ? 'แก้ไขรายการ' : 'เพิ่มรายการ', model.label)
   return renderEditor(model, row, {
@@ -307,20 +329,35 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
   })
   const known = fields.filter(field => field.relation && catalog.some(target => target.name === field.relation))
   outlet.innerHTML = '<div class="message" role="status">กำลังเตรียมแบบฟอร์ม</div>' + skeleton()
-  const choices = await Promise.all(known.map(async field => {
+  const choices = new Map(await Promise.all(known.map(async (field): Promise<[string, RelationOption[]]> => {
     try {
       const target = catalog.find(target => target.name === field.relation)
-      if (!target) return []
-      const { rows } = await api<RecordPage>(pathFor(target.name) + '?size=100')
-      return rows.map(row => ({ id: row[target.identifier], label: row[target.title] || row[target.identifier] }))
-    } catch { return [] }
-  }))
+      if (!target) return [field.name, []]
+      const path = pathFor(target.name) + '?size=100'
+      const first = await api<RecordPage>(path)
+      const rows = first.rows
+      if (target.name === 'InternshipCohort') {
+        for (let page = 2; active() && page <= Math.ceil(first.total / first.size); page++) {
+          const next = await api<RecordPage>(path + '&page=' + page)
+          if (!next.rows.length) break
+          rows.push(...next.rows)
+        }
+        return [field.name, cohortOptions(target, rows)]
+      }
+      return [field.name, rows.map(row => {
+        const id = getId(target, row)
+        return { id, value: id, label: String(row[target.title] || id) }
+      })]
+    } catch { return [field.name, []] }
+  })))
   if (!active()) return
   const fieldMarkup = (field: CatalogField, index: number) => {
-    const value = row?.[field.name] ?? (!editing ? field.default : null)
+    const key = field.name
+    const recordCode = key === 'recordCode'
+    const generatedCode = recordCode && row ? getId(model, row) : undefined
+    const value = row?.[key] ?? generatedCode ?? (!editing ? field.default : null)
     if (field.type === 'Bytes') return filePicker(field, value ? format(value, field) : '')
     const required = field.required && !field.allowEmpty ? ' required' : ''
-    const key = field.name
     const name = ' name="' + key + '" id="field-' + key + '"'
     const title = esc(field.label) + (field.required && !field.allowEmpty ? ' <span aria-hidden="true">*</span>' : '')
     if (field.type === 'Boolean') return '<label class="check"><input type="checkbox"' + name + (value ? ' checked' : '') + '>' + title + '</label>'
@@ -336,12 +373,15 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
       if (field.type === 'Json') help = 'ใส่ JSON เช่น {"title":"ตัวอย่าง"}'
     } else {
       const type = field.type === 'Int' ? 'number' : field.type === 'DateTime' ? 'datetime-local' : field.email ? 'email' : field.url ? 'url' : 'text'
-      const list = known.indexOf(field)
-      const options = list >= 0 ? choices[list] : []
-      widget = '<input type="' + type + '"' + name + required + ' value="' + esc(type === 'datetime-local' ? localInput(value) : value) + '"' +
+      const options = choices.get(key) ?? []
+      const displayValue = options.find(option => option.id === value)?.value ?? value
+      widget = '<input type="' + type + '"' + name + required + ' value="' + esc(type === 'datetime-local' ? localInput(value) : displayValue) + '"' +
+        (recordCode ? ' maxlength="' + maxRecordCodeLength + '" spellcheck="false"' : '') +
         (options.length ? ' list="choose-' + index + '"' : '') + '>'
-      if (options.length) widget += '<datalist id="choose-' + index + '">' + options.map(item => '<option value="' + esc(item.id) + '" label="' + esc(item.label) + '"></option>').join('') + '</datalist>'
+      if (options.length) widget += '<datalist id="choose-' + index + '">' + options.map(item => '<option value="' + esc(item.value) + '" label="' + esc(item.label) + '"></option>').join('') + '</datalist>'
       if (field.relation) help = 'เลือกจากรายการ หรือกรอกรหัสที่อยู่ในฐานทดสอบ'
+      if (field.relation === 'InternshipCohort') help = 'เลือกจากรายการ หรือกรอกรหัสอ้างอิงในระบบ'
+      if (recordCode) help = 'เว้นว่างเพื่อใช้รหัสที่ระบบสร้าง'
     }
     return '<label class="' + (full ? 'full' : '') + '"><span>' + title + '</span>' + widget + (help ? '<small>' + help + '</small>' : '') + '</label>'
   }
@@ -404,6 +444,15 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
             for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
             value = { data: btoa(binary), filename: file.name, mimeType: file.type }
           } else value = null
+        } else if (field.name === 'recordCode') {
+          const code = input.value.trim()
+          value = !code || row && code === getId(model, row) ? null : code
+          if (!editing && value === null) continue
+        } else if (field.relation === 'InternshipCohort') {
+          const typed = input.value.trim()
+          const selected = choices.get(field.name)?.find(option => option.value === typed)
+          if (!selected && !/^[a-f0-9]{24}$/i.test(typed)) throw new Error('เลือกรุ่นฝึกงานจากรายการ หรือกรอกรหัสอ้างอิงในระบบให้ถูกต้อง')
+          value = selected?.id ?? typed.toLowerCase()
         } else if (value === '') {
           if (!editing && !field.required) continue
           if (field.nullable) value = null
@@ -468,8 +517,12 @@ function recordDetails(model: CatalogEntry, row: RecordData) {
   const extra: { name: string; label: string; type?: string }[] = row.updatedAt ? [{ name: 'updatedAt', label: 'แก้ไขล่าสุด', type: 'DateTime' }] : []
   if (row.statusChangedAt) extra.push({ name: 'statusChangedAt', label: 'วันเปลี่ยนสถานะ', type: 'DateTime' })
   if (model.name === 'AdminSession') extra.unshift({ name: 'id', label: 'รหัสรายการ' })
-  return '<dl class="detail">' + [...model.fields, ...extra].map(field => {
-    const value = row[field.name]
+  const identifier = model.fields.find(field => field.id)
+  const hasRecordCode = model.fields.some(field => field.name === 'recordCode')
+  const fields = hasRecordCode ? model.fields.filter(field => !field.id) : model.fields
+  if (hasRecordCode && identifier && row.recordCode != null && row.recordCode !== row[identifier.name]) extra.push(identifier)
+  return '<dl class="detail">' + [...fields, ...extra].map(field => {
+    const value = field.name === 'recordCode' ? row.recordCode ?? getId(model, row) : row[field.name]
     const photo = field.type === 'Bytes' && value && typeof value === 'object' && 'imagePreview' in value && value.imagePreview === true
       ? '<img class="file-record-image" width="160" height="108" loading="lazy" decoding="async" alt="' +
         esc(field.name === 'logoData' && row.logoAlt || 'รูปที่บันทึกไว้ · ' + field.label) + '" src="' +
