@@ -16,6 +16,7 @@ export type Session = {
   account: { email: string; firstName: string; lastName: string } | null
   googleEnabled: boolean
   dataSource?: 'test' | 'website'
+  accountSource?: 'local' | 'shared'
 }
 
 export type AccountRequest = {

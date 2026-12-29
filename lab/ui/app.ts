@@ -591,7 +591,9 @@ async function applySession(next: Session) {
   for (const label of document.querySelectorAll('[data-environment]')) {
     label.textContent = website ? 'ฐานข้อมูลเว็บไซต์' : 'สภาพแวดล้อมทดสอบ'
   }
-  $('#database-name').textContent = website ? 'MongoDB' : 'MongoDB · mongoDBTEST'
+  $('#database-name').textContent = website
+    ? next.accountSource === 'shared' ? 'MongoDB · บัญชีกลาง' : 'MongoDB · บัญชีในเครื่อง'
+    : 'MongoDB · mongoDBTEST'
   if (role) renderNav()
   else nav.replaceChildren()
   updateAccount()
@@ -613,7 +615,7 @@ async function logout() {
   try {
     await api('/api/account/logout', 'POST')
     history.replaceState(null, '', location.pathname)
-    await applySession({ role: null, account: null, onboarding: false, googleEnabled: session.googleEnabled, dataSource: session.dataSource })
+    await applySession({ ...session, role: null, account: null, onboarding: false })
   } catch (error) { notify(messageOf(error)) }
   finally { signout.disabled = false }
 }

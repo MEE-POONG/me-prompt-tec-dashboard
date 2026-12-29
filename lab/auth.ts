@@ -46,6 +46,7 @@ export type MailProvider = {
 }
 export type AuthOptions = {
   dataSource?: Session['dataSource']
+  accountSource?: Session['accountSource']
   ownerEmail?: string
   ownerTemporaryPassword?: string
   google?: ((origin: string) => GoogleProvider) | null
@@ -77,7 +78,8 @@ function sendCookie(res: ServerResponse, key: string, data: string, lifetime: nu
 }
 
 export async function createAccountAuth(client: DatabaseClient, options: AuthOptions = {}) {
-  const owner = emailText(options.ownerEmail ?? DEFAULT_OWNER)
+  const shared = options.accountSource === 'shared'
+  const owner = emailText(options.ownerEmail ?? (shared ? '' : DEFAULT_OWNER))
   if (!validEmail(owner)) throw new Error('ADMIN_EMAIL ไม่ถูกต้อง')
   const { google, mail, ownerTemporaryPassword } = options
   const accounts = client.backofficeAccount
@@ -99,10 +101,17 @@ export async function createAccountAuth(client: DatabaseClient, options: AuthOpt
     }
     if (++limits.get(key)!.count > max) throw failure(429, 'มีคำขอมากเกินไป กรุณาลองใหม่ในอีกสักครู่')
   }
-  await accounts.upsert({
-    where: { email: owner }, update: {},
-    create: { email: owner, googleSub: createHold(), status: 'approved', role: 'admin' },
-  })
+  if (shared) {
+    const admins = await accounts.findMany({ where: { status: 'approved', role: 'admin' }, select: { email: true }, take: 2 })
+    if (admins.length !== 1 || admins[0].email !== owner) {
+      throw new Error('ฐานบัญชีกลางต้องมีผู้ดูแลสูงสุดที่อนุมัติแล้วตรงกับ ADMIN_EMAIL หนึ่งบัญชี')
+    }
+  } else {
+    await accounts.upsert({
+      where: { email: owner }, update: {},
+      create: { email: owner, googleSub: createHold(), status: 'approved', role: 'admin' },
+    })
+  }
   if (ownerTemporaryPassword) {
     if (!validPassword(ownerTemporaryPassword, minimumOwnerTemporaryPasswordLength)) {
       throw new Error(`MEPT_OWNER_TEMP_PASSWORD ต้องยาว ${minimumOwnerTemporaryPasswordLength}–${maximumPasswordLength} ตัวอักษร`)
@@ -179,6 +188,7 @@ export async function createAccountAuth(client: DatabaseClient, options: AuthOpt
     account: account ? { email: account.email, firstName: account.firstName, lastName: account.lastName } : null,
     googleEnabled: !!google,
     dataSource: options.dataSource,
+    accountSource: options.accountSource,
   })
 
   async function approve(email: string, role: unknown, origin: string) {

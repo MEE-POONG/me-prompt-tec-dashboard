@@ -79,6 +79,89 @@ test('website edits and AI Express edits use their configured MongoDB databases'
   assert.match(JSON.stringify(await database.client.$runCommandRaw({ count: 'ai_express_software' })), /"n":0/)
 })
 
+test('two backoffices share an existing owner and both content sources', async t => {
+  const temporary = await startDatabase()
+  const connections: Awaited<ReturnType<typeof startDatabase>>[] = []
+  const apps: Awaited<ReturnType<typeof startApp>>[] = []
+  t.after(async () => {
+    try { await Promise.all(apps.map(app => app.stop())) }
+    finally {
+      try { await Promise.all(connections.map(connection => connection.stop())) }
+      finally { await temporary.stop() }
+    }
+  })
+  const websiteUrl = temporary.url.replace('/mongoDBTEST', '/shared_website')
+  const aiExpressUrl = temporary.url.replace('/mongoDBTEST', '/shared_ai')
+  await assert.rejects(startDatabase({ sharedAccounts: true }), /ต้องระบุ DATABASE_URL/)
+  const first = await startDatabase({ sharedAccounts: true, websiteUrl, aiExpressUrl })
+  connections.push(first)
+  await first.client.$runCommandRaw({ createIndexes: 'website_content', indexes: [{ key: { th: 1 }, name: 'custom_website_index' }] })
+  const owner = 'shared-owner@example.test'
+  await assert.rejects(startApp(first, { authOptions: { ownerEmail: owner } }), /ฐานบัญชีกลางต้องมีผู้ดูแลสูงสุด/)
+  assert.equal(await first.authClient.backofficeAccount.count({}), 0)
+  await first.authClient.backofficeAccount.create({ data: {
+    email: owner, role: 'admin', status: 'approved', googleSub: 'google:shared-subject',
+    firstName: 'Shared', lastName: 'Owner', onboardingRequired: false,
+  } })
+
+  const second = await startDatabase({ sharedAccounts: true, websiteUrl, aiExpressUrl })
+  connections.push(second)
+  const websiteIndexes = await second.client.$runCommandRaw({ listIndexes: 'website_content' })
+  assert.match(JSON.stringify(websiteIndexes), /custom_website_index/)
+  await assert.rejects(startApp(second, { authOptions: { ownerEmail: 'other-owner@example.test' } }), /ตรงกับ ADMIN_EMAIL/)
+  const authOptions: AuthOptions = {
+    ownerEmail: owner,
+    google: origin => ({
+      ...configuredAuth({ MEPT_GOOGLE_ID: 'fixture-client', MEPT_GOOGLE_SECRET: 'fixture-secret' }).google!(origin),
+      async exchange() { return { email: owner, subject: 'shared-subject', authoritative: true } },
+    }),
+  }
+  const primary = await startApp(first, { authOptions })
+  apps.push(primary)
+  const colleague = await startApp(second, { authOptions })
+  apps.push(colleague)
+
+  async function signIn(app: typeof primary) {
+    const begin = await fetch(app.url + '/api/admin/auth/google', { redirect: 'manual' })
+    assert.equal(begin.status, 302)
+    const state = new URL(begin.headers.get('location')!).searchParams.get('state')!
+    const callback = await fetch(app.url + '/api/auth/google/callback?' + new URLSearchParams({ code: 'fixture', state }), {
+      redirect: 'manual', headers: { Cookie: begin.headers.getSetCookie()[0].split(';')[0] },
+    })
+    assert.equal(callback.headers.get('location'), '/')
+    const Cookie = callback.headers.getSetCookie().find(value => value.startsWith('meptAccount='))!.split(';')[0]
+    const response = await fetch(app.url + '/api/session', { headers: { Cookie } })
+    const session = await response.json()
+    assert.equal(session.role, 'admin')
+    assert.equal(session.onboarding, false)
+    assert.equal(session.account.firstName, 'Shared')
+    assert.equal(session.accountSource, 'shared')
+    assert.equal(session.dataSource, 'website')
+    return { Cookie }
+  }
+  const primarySession = await signIn(primary)
+  const colleagueSession = await signIn(colleague)
+  assert.notEqual(primarySession.Cookie, colleagueSession.Cookie)
+  for (const [model, data, field, expected] of [
+    ['WebsiteContent', { key: 'story.start', th: 'เว็บไซต์กลาง' }, 'th', 'เว็บไซต์กลาง'],
+    ['AiExpressSoftware', { title: 'Shared tool', repo: 'test/shared-tool', sequence: 1 }, 'title', 'Shared tool'],
+  ] as const) {
+    const path = '/api/records/' + model
+    const created = await fetch(primary.url + path, {
+      method: 'POST', body: JSON.stringify(data),
+      headers: { ...primarySession, 'Content-Type': 'application/json', 'X-MEPT-Lab': '1' },
+    })
+    assert.equal(created.status, 201, model)
+    const read = await fetch(colleague.url + path, { headers: colleagueSession })
+    assert.equal(read.status, 200, model)
+    const { rows } = await read.json()
+    assert.deepEqual(rows.map((row: RecordData) => row[field]), [expected])
+  }
+  assert.equal(await temporary.authClient.backofficeAccount.count({}), 0)
+  assert.equal(await second.authClient.backofficeAccount.count({}), 1)
+  assert.equal(await second.authClient.backofficeAccessSession.count({}), 2)
+})
+
 test('local .env supplies Google credentials without importing unrelated settings', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'mept-google-'))
   t.after(() => rm(directory, { recursive: true, force: true }))

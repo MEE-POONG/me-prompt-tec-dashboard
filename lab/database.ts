@@ -16,6 +16,7 @@ export const persistentMongoPort = 27338
 type DatabaseOptions = {
   persistent?: boolean
   connectionUrl?: string
+  sharedAccounts?: boolean
   websiteUrl?: string
   aiExpressUrl?: string
 }
@@ -36,12 +37,28 @@ function validateContentUrl(url: string | undefined, setting: string) {
   }
 }
 
-export async function startDatabase({ persistent = false, connectionUrl, websiteUrl, aiExpressUrl }: DatabaseOptions = {}) {
-  if (connectionUrl !== undefined && !/^mongodb(?:\+srv)?:\/\/[^/?#\s]+\/mongoDBTEST(?:\?[^\s#]*)?$/.test(connectionUrl)) {
+async function ensureSharedAccountIndexes(client: DatabaseClient) {
+  await client.$runCommandRaw({
+    createIndexes: 'rebuild_backoffice_accounts', indexes: [
+      { key: { googleSub: 1 }, name: 'rebuild_backoffice_accounts_googleSub_key', unique: true },
+      { key: { status: 1, requestedAt: 1 }, name: 'rebuild_backoffice_accounts_status_requestedAt_idx' },
+    ],
+  })
+  await client.$runCommandRaw({
+    createIndexes: 'rebuild_backoffice_sessions', indexes: [
+      { key: { email: 1 }, name: 'rebuild_backoffice_sessions_email_idx' },
+      { key: { expiresAt: 1 }, name: 'rebuild_backoffice_sessions_expiresAt_idx' },
+    ],
+  })
+}
+
+export async function startDatabase({ persistent = false, connectionUrl, sharedAccounts = false, websiteUrl, aiExpressUrl }: DatabaseOptions = {}) {
+  if (!sharedAccounts && connectionUrl !== undefined && !/^mongodb(?:\+srv)?:\/\/[^/?#\s]+\/mongoDBTEST(?:\?[^\s#]*)?$/.test(connectionUrl)) {
     throw new Error('MEPT_TEST_DATABASE_URL ต้องระบุฐาน mongoDBTEST')
   }
   validateContentUrl(websiteUrl, 'DATABASE_URL')
   if (websiteUrl) validateContentUrl(aiExpressUrl, 'AI_EXPRESS_MONGODB_URL')
+  if (sharedAccounts && !websiteUrl) throw new Error('เมื่อใช้ฐานบัญชีกลาง ต้องระบุ DATABASE_URL ของเว็บไซต์')
   const cli = localRequire.resolve('prisma/build/index.js')
   const windowsEngine = process.platform === 'win32'
     ? join(dirname(createRequire(cli).resolve('@prisma/engines/package.json')), 'query_engine-windows.dll.node')
@@ -59,7 +76,8 @@ export async function startDatabase({ persistent = false, connectionUrl, website
     }
   }
   try {
-    let url = connectionUrl
+    const externalAuthUrl = sharedAccounts ? websiteUrl : connectionUrl
+    let url = externalAuthUrl
     if (!url) {
       const dbPath = persistent ? join(runtime, 'data', 'mongoDBTEST') : undefined
       if (dbPath) await mkdir(dbPath, { recursive: true })
@@ -88,18 +106,25 @@ export async function startDatabase({ persistent = false, connectionUrl, website
       return client
     }
     const authClient = connect(url)
-    if (connectionUrl) await requireReplicaSet(authClient, 'MEPT_TEST_DATABASE_URL')
-    await prisma('db', 'push', '--skip-generate').catch((error: unknown) => {
-      if (!connectionUrl) throw error
-      throw new Error('เตรียม schema ของ mongoDBTEST ไม่สำเร็จ กรุณาตรวจสิทธิ์จัดการดัชนีและ schema เดิม')
-    })
+    const authSetting = sharedAccounts ? 'DATABASE_URL' : 'MEPT_TEST_DATABASE_URL'
+    if (externalAuthUrl) await requireReplicaSet(authClient, authSetting)
+    if (sharedAccounts) {
+      await ensureSharedAccountIndexes(authClient).catch(() => {
+        throw new Error('เตรียมดัชนีบัญชีกลางไม่สำเร็จ กรุณาตรวจสิทธิ์จัดการดัชนีของ DATABASE_URL')
+      })
+    } else {
+      await prisma('db', 'push', '--skip-generate').catch((error: unknown) => {
+        if (!connectionUrl) throw error
+        throw new Error('เตรียม schema ของ mongoDBTEST ไม่สำเร็จ กรุณาตรวจสิทธิ์จัดการดัชนีและ schema เดิม')
+      })
+    }
     await authClient.$connect()
-    const client = websiteUrl ? connect(websiteUrl) : authClient
+    const client = websiteUrl && websiteUrl !== url ? connect(websiteUrl) : authClient
     const aiExpressClient = websiteUrl && aiExpressUrl && aiExpressUrl !== websiteUrl ? connect(aiExpressUrl) : client
-    if (websiteUrl) await requireReplicaSet(client, 'DATABASE_URL')
+    if (client !== authClient) await requireReplicaSet(client, 'DATABASE_URL')
     if (aiExpressClient !== client) await requireReplicaSet(aiExpressClient, 'AI_EXPRESS_MONGODB_URL')
     return {
-      client, authClient, aiExpressClient, websiteMode: Boolean(websiteUrl),
+      client, authClient, aiExpressClient, websiteMode: Boolean(websiteUrl), sharedAccounts,
       models: Prisma.dmmf.datamodel.models.filter(model => !model.name.startsWith('Backoffice')), source, url, stop: dispose,
     }
   } catch (error) {

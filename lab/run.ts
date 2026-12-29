@@ -15,7 +15,9 @@ try {
 
 const port = Number(process.env.MEPT_PORT || 4338)
 const host = process.env.MEPT_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1'
+const testMode = process.argv.includes('--test')
 const connectionUrl = process.env.MEPT_TEST_DATABASE_URL?.trim() || undefined
+const sharedAccounts = !testMode && process.env.MEPT_SHARED_ACCOUNTS === '1'
 const appPortBusy = `พอร์ตหลังบ้าน ${port} กำลังถูกใช้งาน หากเปิด MEPT อยู่แล้ว ให้ใช้ http://localhost:${port}/ หรือกด Ctrl+C ในเทอร์มินัลเดิมก่อนเปิดใหม่`
 const databasePortBusy = `พอร์ต MongoDB ${persistentMongoPort} กำลังถูกใช้งาน ให้ตรวจว่าเปิด MEPT หรือ MongoDB ค้างอยู่หรือไม่`
 const databasePathBusy = 'โฟลเดอร์ .lab-runtime/data/mongoDBTEST ถูกใช้งานอยู่ ให้ปิดตัวที่ใช้ฐานนี้ก่อนเปิด MEPT ใหม่'
@@ -44,16 +46,16 @@ function checkPort(port: number, host: string, message: string) {
 
 try {
   await checkPort(port, host, appPortBusy)
-  if (!connectionUrl) await checkPort(persistentMongoPort, '127.0.0.1', databasePortBusy)
+  if (!connectionUrl && !sharedAccounts) await checkPort(persistentMongoPort, '127.0.0.1', databasePortBusy)
 
   const dashboardEnv = new URL('../.env', import.meta.url)
   const websiteEnv = new URL('../../me-prompt-tec/.env', import.meta.url)
   const settings = { ...readEnv(dashboardEnv), ...readEnv(websiteEnv), ...process.env }
-  const testMode = process.argv.includes('--test')
   const websiteUrl = testMode ? undefined : settings.DATABASE_URL?.trim() || undefined
   const aiExpressUrl = settings.AI_EXPRESS_MONGODB_URL?.trim() || undefined
-  const authOptions = configuredAuth(process.env, { googleEnvFile: dashboardEnv })
-  const db = await startDatabase({ persistent: true, connectionUrl, websiteUrl, aiExpressUrl })
+  const authEnv = sharedAccounts ? { ...process.env, ADMIN_EMAIL: settings.ADMIN_EMAIL } : process.env
+  const authOptions = configuredAuth(authEnv, { googleEnvFile: dashboardEnv })
+  const db = await startDatabase({ persistent: true, connectionUrl, sharedAccounts, websiteUrl, aiExpressUrl })
   try {
     const app = await startApp(db, {
       port, host,

@@ -21,11 +21,12 @@ Google เลือกคู่ `MEPT_GOOGLE_*` ก่อน `AUTH_GOOGLE_*` จ
 | ADMIN_EMAIL | ผู้ดูแลสูงสุดที่สงวนไว้ |
 | AUTH_GOOGLE_ID และ AUTH_GOOGLE_SECRET หรือ MEPT_GOOGLE_ID และ MEPT_GOOGLE_SECRET | OAuth client ของ Google สำหรับเครื่องทดสอบ ลงทะเบียน redirect URI ตรงกับ http://localhost:4338/api/auth/google/callback (ถ้าเข้าผ่าน `127.0.0.1` ให้ลงทะเบียน http://127.0.0.1:4338/api/auth/google/callback ด้วย) |
 | MEPT_OWNER_TEMP_PASSWORD | รหัสเริ่มต้นที่เจ้าของกำหนดเองสำหรับทดสอบเข้าเป็นผู้ดูแลสูงสุด ใช้ตั้งครั้งแรกเท่านั้น ความยาว 15–128 ตัวอักษร |
+| MEPT_SHARED_ACCOUNTS | ตั้ง `1` เพื่อใช้บัญชีกลางใน `DATABASE_URL` ต้องมีบัญชีผู้ดูแลสูงสุดที่อนุมัติแล้วตรงกับ `ADMIN_EMAIL` |
 | MEPT_SMTP_HOST, MEPT_SMTP_USER, MEPT_SMTP_PASS | เซิร์ฟเวอร์และข้อมูลยืนยันสำหรับส่งอีเมลทดสอบ |
 | MEPT_SMTP_PORT และ MEPT_SMTP_FROM | พอร์ตเริ่มต้น 587 และอีเมลผู้ส่งใช้บัญชี SMTP ตามค่าเริ่มต้น |
 | MEPT_MAIL_TEST_TO | อีเมลผู้รับทดสอบที่อนุมัติแล้ว คั่นด้วยจุลภาค ระบบไม่ส่งถึงที่อยู่อื่น |
 
-หากจะแก้พอร์ตด้วย `MEPT_PORT` ตอนรันผ่าน Node.js ให้ลงทะเบียน redirect URI ให้ตรงพอร์ตนั้นด้วย การรันตามคู่มือเปิดให้เข้าจาก `localhost` ของเครื่องตัวเองและใช้ฐาน `mongoDBTEST` การยืนยันตัวตนใช้บัญชีกับเซสชันจริงของต้นแบบในสอง collection ใหม่ แยกจาก AdminMember, AdminRole, AdminSession และ PasswordChallenge ที่ใช้ทดสอบ CRUD ระยะก่อน ตัวเลือกสลับบทบาทแบบรอบก่อนมีเฉพาะชุดทดสอบ CRUD เท่านั้น
+หากจะแก้พอร์ตด้วย `MEPT_PORT` ตอนรันผ่าน Node.js ให้ลงทะเบียน redirect URI ให้ตรงพอร์ตนั้นด้วย การรันในโหมดทดสอบใช้ `mongoDBTEST` และโหมดบัญชีกลางใช้ `DATABASE_URL` ทุกเครื่องที่ชี้ฐานเดียวกันใช้สถานะการตั้งค่าครั้งแรกและสิทธิ์จากบัญชีเดียวกัน การยืนยันตัวตนใช้ collection ของบัญชีและเซสชันหลังบ้านโดยเฉพาะ ตัวเลือกสลับบทบาทมีเฉพาะชุดทดสอบ CRUD
 
 แหล่งอ้างอิง [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect), [Google ID token verification](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token) และ [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 

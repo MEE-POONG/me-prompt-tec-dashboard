@@ -151,9 +151,11 @@ type AppOptions = { port?: number; host?: string; delay?: number; fixtureRoles?:
 export async function startApp(database: Database, {
   port = 0, host = '127.0.0.1', delay = 0, fixtureRoles = false, authOptions, resource = resourceImages(process.env),
 }: AppOptions = {}) {
-  const { client, authClient, aiExpressClient, websiteMode } = database
+  const { client, authClient, aiExpressClient, websiteMode, sharedAccounts } = database
   if (fixtureRoles && websiteMode) throw new Error('ต้องใช้บัญชีหลังบ้านกับฐานข้อมูลเว็บไซต์')
-  const auth = fixtureRoles ? null : await createAccountAuth(authClient, { ...authOptions, dataSource: websiteMode ? 'website' : 'test' })
+  const auth = fixtureRoles ? null : await createAccountAuth(authClient, {
+    ...authOptions, dataSource: websiteMode ? 'website' : 'test', accountSource: sharedAccounts ? 'shared' : 'local',
+  })
   const catalog = createCatalog(database.models, database.source).filter(model => fixtureRoles || model.group !== 'ผู้ใช้และสิทธิ์')
   const byName = new Map(catalog.map(model => [model.name, model]))
   const login = new Map<string, { role: Role; expires: number }>()
