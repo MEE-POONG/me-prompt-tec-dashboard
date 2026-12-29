@@ -148,21 +148,35 @@ export async function renderRequests(main: HTMLElement, { api, esc, showDialog, 
       '</div><p class="form-error" role="alert"></p><div class="dialog-actions"><button type="button" data-cancel>ยกเลิก</button><button type="submit" class="primary">' +
       (row.expired ? 'ส่งรหัสอีกครั้ง' : 'อนุมัติและส่งอีเมล') + '</button></div></form>'
     const form = element<HTMLFormElement>('form', outlet)
-    element<HTMLButtonElement>('[data-cancel]', form).onclick = () => dialog.close()
-    element<HTMLButtonElement>('[data-cancel]', form).focus()
+    const cancel = element<HTMLButtonElement>('[data-cancel]', form)
+    const close = element<HTMLButtonElement>('.x', dialog)
+    const feedback = element('.form-error', form)
+    const isOpen = () => dialog.open && form.isConnected
+    cancel.onclick = () => dialog.close()
+    cancel.focus()
     form.onsubmit = async event => {
       event.preventDefault()
       const button = event.submitter ?? element<HTMLButtonElement>('button[type=submit]', form)
-      if (!(button instanceof HTMLButtonElement)) return
-      button.disabled = true
-      element('.form-error', form).textContent = ''
+      if (!(button instanceof HTMLButtonElement) || button.disabled) return
+      const label = button.textContent
+      button.disabled = cancel.disabled = close.disabled = true
+      button.textContent = 'กำลังส่งอีเมล'
+      form.setAttribute('aria-busy', 'true')
+      feedback.textContent = ''
       try {
         await api('/api/account/requests', 'POST', { email: row.email, role: new FormData(form).get('role') || row.role })
-        dialog.close()
+        if (isOpen()) dialog.close()
         notify('ส่งรหัสผ่านชั่วคราวแล้ว')
-        await load()
-      } catch (error) { element('.form-error', form).textContent = messageOf(error) }
-      finally { button.disabled = false }
+      } catch (error) {
+        if (isOpen()) feedback.textContent = messageOf(error)
+        else notify(messageOf(error))
+      } finally {
+        if (form.isConnected) close.disabled = false
+        button.disabled = cancel.disabled = false
+        button.textContent = label
+        form.removeAttribute('aria-busy')
+      }
+      if (isCurrent()) await load()
     }
   }
   async function load(): Promise<void> {

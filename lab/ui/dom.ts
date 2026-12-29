@@ -32,18 +32,19 @@ const fileNumber = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 })
 export function filePicker(field: Pick<CatalogField, 'name' | 'label' | 'nullable'>, savedFile: string) {
   const key = escapeLabel(field.name)
   const id = 'field-' + key
+  const publicLogo = field.name === 'logoData'
   const saved = savedFile ? '<small>ไฟล์ที่บันทึกไว้ · ' + escapeLabel(savedFile) + '</small>' : ''
   const clear = savedFile && field.nullable
     ? '<label class="check"><input name="clear-' + key + '" type="checkbox"> ล้างไฟล์เดิม</label>' : ''
   return '<div class="file-field full"><label class="field-label" for="' + id + '" id="' + id + '-label">' + escapeLabel(field.label) + '</label>' +
     '<div class="file-picker" data-file-picker><input class="file-picker-input" type="file" name="' + key + '" id="' + id +
-    '" aria-labelledby="' + id + '-label" aria-describedby="' + id + '-help">' +
+    '" aria-labelledby="' + id + '-label" aria-describedby="' + id + '-help' + (publicLogo ? ' ' + id + '-visibility' : '') + '">' +
     '<label class="file-picker-target" for="' + id + '"><span class="file-picker-visual" aria-hidden="true">' +
     '<span data-upload-icon>' + icon('upload') + '</span><span data-file-icon hidden>' + icon('file') + '</span><canvas hidden></canvas></span>' +
     '<span class="file-picker-copy" role="status" aria-atomic="true"><strong data-file-name>ลากไฟล์มาวางที่นี่</strong>' +
     '<small id="' + id + '-help" data-file-meta>' + fileHelp + '</small></span><span class="file-picker-action" data-file-action>เลือกไฟล์</span></label>' +
     actionButton('close', 'นำไฟล์ที่เลือกออก', { className: 'file-picker-remove', iconOnly: true, attributes: 'data-remove-file hidden' }) +
-    '</div>' + saved + clear + '</div>'
+    '</div>' + (publicLogo ? '<small id="' + id + '-visibility">โลโก้ที่บันทึกจะแสดงบนเว็บไซต์สาธารณะ</small>' : '') + saved + clear + '</div>'
 }
 
 function fileSizeLabel(bytes: number) {

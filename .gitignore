@@ -3,3 +3,4 @@ dist/
 .env*
 !/.env.auth.example
 /.lab-runtime/
+package-lock.json

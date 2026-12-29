@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import sharp from 'sharp'
 import { startDatabase } from './database.ts'
 import type { Collection } from './database-types.ts'
 import { resourceImages } from './resource-images.ts'
@@ -71,7 +72,9 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
       const form = options?.body
       assert.ok(form instanceof FormData)
       assert.equal(form.get('projectCode'), 'TEST-MEPT')
-      assert.equal(form.get('visibility'), 'PRIVATE')
+      const publicLogo = form.get('modelName') === 'CompanyProfile' && form.get('fieldName') === 'logoData'
+      assert.equal(form.get('visibility'), publicLogo ? 'PUBLIC' : 'PRIVATE')
+      assert.equal(headers.get('x-resource-image-response'), publicLogo ? 'id' : null)
       const file = form.get('file')
       assert.ok(file instanceof File)
       const id = (++nextFile).toString(16).padStart(24, '0')
@@ -80,7 +83,9 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
         model: String(form.get('modelName')), record: String(form.get('recordId')), field: String(form.get('fieldName')),
       })
       return Response.json({ file: {
-        id, filename: file.name, mimeType: file.type, size: file.size, visibility: 'PRIVATE', storageProvider: 'CLOUDFLARE_R2',
+        id, filename: file.name, mimeType: file.type, size: file.size,
+        ...(publicLogo ? { visibility: 'PUBLIC', storageProvider: 'CLOUDFLARE_IMAGES', imageId: 'img-' + id }
+          : { visibility: 'PRIVATE', storageProvider: 'CLOUDFLARE_R2' }),
       } }, { status: 201 })
     }
     const match = url.pathname.match(/^\/api\/v1\/files\/([a-f0-9]{24})(\/content)?$/)
@@ -202,7 +207,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.equal((await req(records('CompanyProfile'))).out.total, 1)
   })
 
-  await t.test('CompanyProfile | upload a 3.5 MB logo to private Resource and serve stored and legacy previews', async () => {
+  await t.test('CompanyProfile | publish a 3.5 MB logo and keep the legacy preview when upload fails', async () => {
     const path = records('CompanyProfile', ids.CompanyProfile)
     const preview = path + '/files/logoData'
     const legacy = Buffer.from(examplePng, 'base64')
@@ -210,8 +215,8 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     await companies.update({ where: { id: ids.CompanyProfile }, data: { logoData: legacy } })
     const openPreview = () => fetch(server.url + preview, { headers: { Cookie: cookie ?? '' } })
     assert.deepEqual(Buffer.from(await (await openPreview()).arrayBuffer()), legacy)
-    const png = Buffer.alloc(3.5 * 1024 * 1024)
-    legacy.copy(png)
+    const png = await sharp({ create: { width: 1080, height: 1080, channels: 3, background: '#3b82f6' } })
+      .png({ compressionLevel: 0 }).toBuffer()
     const payload = { logoData: { data: png.toString('base64'), filename: 'company-logo.png', mimeType: 'image/png' } }
     denyUpload = true
     const failed = await req(path, 'PATCH', payload, 503)
@@ -222,18 +227,42 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.deepEqual(out.logoData, { byteLength: png.byteLength, filename: 'company-logo.png', imagePreview: true })
     const record = await companies.findUnique({ where: { id: ids.CompanyProfile } })
     assert.equal(record?.logoData, null)
-    const ref = record?.resourceImage as { id: string }
+    const ref = record?.resourceImage as { id: string; imageId: string }
+    const publicLogo = `https://imagedelivery.net/QZ6TuL-3r02W7wQjQrv5DA/${ref.imageId}/public`
+    assert.equal(ref.imageId, 'img-' + ref.id)
+    assert.equal(record?.logoUrl, publicLogo)
+    assert.equal(out.logoUrl, publicLogo)
     assert.deepEqual(stored.get(ref.id), { bytes: new Uint8Array(png), mimeType: 'image/png', model: 'CompanyProfile', record: 'company', field: 'logoData' })
     assert.equal((await fetch(server.url + preview)).status, 401)
     await req(path + '/files/contactEmail', 'GET', undefined, 404)
-    const image = await openPreview()
-    assert.equal(image.status, 200)
-    assert.equal(image.headers.get('content-type'), 'image/png')
-    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png)
+    const image = await fetch(server.url + preview, { headers: { Cookie: cookie ?? '' }, redirect: 'manual' })
+    assert.equal(image.status, 302)
+    assert.equal(image.headers.get('location'), publicLogo)
     await req(path, 'PATCH', { logoData: Buffer.alloc(maxFileBytes + 1).toString('base64') }, 422)
     assert.deepEqual((await req(path)).out.logoData, out.logoData)
-    await req(path, 'PATCH', { logoData: null })
+    assert.equal((await req(path, 'PATCH', { logoData: null, logoUrl: publicLogo })).out.logoUrl, null)
     await req(preview, 'GET', undefined, 404)
+  })
+
+  await t.test('CompanyProfile | resize small animated logos and preserve a manual replacement URL', async () => {
+    const path = records('CompanyProfile', ids.CompanyProfile)
+    const pixels = Buffer.alloc(12 * 8 * 4, 255)
+    pixels.fill(127, 12 * 4 * 4)
+    const gif = await sharp(pixels, { raw: { width: 12, height: 8, pageHeight: 4, channels: 4 } })
+      .gif({ delay: [100, 150] }).toBuffer()
+    const { out } = await req(path, 'PATCH', { logoData: { data: gif.toString('base64'), filename: 'animated.gif', mimeType: 'image/gif' } })
+    const uploaded = Array.from(stored.values()).findLast(file => file.model === 'CompanyProfile')
+    assert.ok(uploaded)
+    const dimensions = await sharp(uploaded.bytes, { animated: true }).metadata()
+    assert.deepEqual([dimensions.width, dimensions.pageHeight, dimensions.pages, dimensions.delay], [3240, 1080, 2, [100, 150]])
+    assert.equal(out.logoData.filename, 'animated.webp')
+    const resourceCount = stored.size
+    await req(path, 'PATCH', { logoData: { data: gif.subarray(0, 12).toString('base64'), filename: 'broken.gif', mimeType: 'image/gif' } }, 422)
+    assert.equal(stored.size, resourceCount)
+    assert.equal((await req(path)).out.logoUrl, out.logoUrl)
+    const manualUrl = 'https://example.test/logo.png'
+    assert.equal((await req(path, 'PATCH', { logoData: null, logoUrl: manualUrl })).out.logoUrl, manualUrl)
+    await req(path + '/files/logoData', 'GET', undefined, 404)
   })
 
   await t.test('Use Resource for media fields and compensate if a new record fails to save', async () => {
