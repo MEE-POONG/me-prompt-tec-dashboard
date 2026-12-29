@@ -10,6 +10,24 @@ export function messageOf(error: unknown) {
   return error instanceof Error ? error.message : 'ทำรายการไม่สำเร็จ'
 }
 
+export async function fileBase64(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return btoa(binary)
+}
+
+export function showAccountAvatar(outlet: HTMLElement, name: string, url?: string | null) {
+  outlet.textContent = Array.from(name.trim())[0]?.toUpperCase() ?? 'M'
+  if (!url) return
+  const image = document.createElement('img')
+  image.alt = ''
+  image.decoding = 'async'
+  image.addEventListener('error', () => image.remove(), { once: true })
+  image.src = url
+  outlet.append(image)
+}
+
 // The UI build adds the generated SVG icons to the application bundle.
 declare const reactIcons: Record<string, string>
 export const icon = (name: string) => reactIcons[name] || reactIcons.settings
@@ -143,13 +161,20 @@ export function installActionTooltips() {
     if (!button || !label || button.matches(':disabled') || button === active) return
     active = button
     tooltip.textContent = label
-    const layer = button.closest('dialog[open]') ?? document.body
+    const modal = button.closest<HTMLDialogElement>('dialog[open]')
+    const layer = modal ?? document.body
     layer.append(tooltip)
+    const frame = modal?.getBoundingClientRect()
+    const originX = modal && frame ? frame.left + modal.clientLeft : 0
+    const originY = modal && frame ? frame.top + modal.clientTop : 0
+    const width = modal?.clientWidth ?? window.innerWidth
+    const height = modal?.clientHeight ?? window.innerHeight
     const bounds = button.getBoundingClientRect()
-    const left = bounds.left + (bounds.width - tooltip.offsetWidth) / 2
-    const above = bounds.top - tooltip.offsetHeight - 7
-    tooltip.style.left = Math.max(6, Math.min(left, window.innerWidth - tooltip.offsetWidth - 6)) + 'px'
-    tooltip.style.top = (above >= 6 ? above : bounds.bottom + 7) + 'px'
+    const left = bounds.left - originX + (bounds.width - tooltip.offsetWidth) / 2
+    const above = bounds.top - originY - tooltip.offsetHeight - 7
+    const top = above >= 6 ? above : bounds.bottom - originY + 7
+    tooltip.style.left = Math.max(6, Math.min(left, width - tooltip.offsetWidth - 6)) + 'px'
+    tooltip.style.top = Math.max(6, Math.min(top, height - tooltip.offsetHeight - 6)) + 'px'
   }
   document.addEventListener('pointerover', event => { if (event.pointerType !== 'touch') show(control(event.target)) })
   document.addEventListener('pointerout', event => {
@@ -162,6 +187,9 @@ export function installActionTooltips() {
   document.addEventListener('focusout', event => { if (control(event.target) === active) hide() })
   document.addEventListener('click', hide, true)
   document.addEventListener('scroll', hide, true)
+  document.addEventListener('close', event => {
+    if (event.target instanceof HTMLDialogElement && event.target.contains(tooltip)) hide()
+  }, true)
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hide() })
   window.addEventListener('resize', hide)
 }

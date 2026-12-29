@@ -1,5 +1,5 @@
 import { roleName } from './account-ui.js'
-import type { Api } from './contracts.js'
+import type { Api, Role } from './contracts.js'
 import { actionButton, element, icon, messageOf } from './dom.js'
 import {
   auditLabels, permissionLabels, type AuditEvent, type Grant, type ManagedUser,
@@ -24,7 +24,7 @@ const roleOptions = (selected?: string) => roles.map(role => '<option value="' +
   (selected === role ? ' selected' : '') + '>' + roleName(role) + '</option>').join('')
 const error = (message: unknown) => '<div class="message error" role="alert">' + html(messageOf(message)) + '</div>'
 
-function formDialog(ui: ManagementDialog, title: string, meta: string, fields: string, submit: string, save: (data: FormData) => Promise<void>) {
+export function formDialog(ui: ManagementDialog, title: string, meta: string, fields: string, submit: string, save: (data: FormData) => Promise<void>) {
   ui.showDialog(title, meta)
   const outlet = element('#dialog-body', ui.dialog)
   outlet.innerHTML = '<form><div class="fields">' + fields + '</div><div class="form-error" role="alert"></div>' +
@@ -40,6 +40,9 @@ function formDialog(ui: ManagementDialog, title: string, meta: string, fields: s
     feedback.textContent = ''
     const dismiss = element<HTMLButtonElement>('.x', ui.dialog)
     const lock = [submitButton, cancelButton, dismiss]
+    const label = submitButton.textContent
+    submitButton.textContent = 'กำลังบันทึก…'
+    form.setAttribute('aria-busy', 'true')
     lock.forEach(button => button.disabled = true)
     const preventCancel = (cancelEvent: Event) => cancelEvent.preventDefault()
     ui.dialog.addEventListener('cancel', preventCancel)
@@ -49,11 +52,43 @@ function formDialog(ui: ManagementDialog, title: string, meta: string, fields: s
     } catch (cause) { if (form.isConnected) feedback.textContent = messageOf(cause) }
     finally {
       ui.dialog.removeEventListener('cancel', preventCancel)
+      submitButton.textContent = label
+      form.removeAttribute('aria-busy')
       if (form.isConnected) lock.forEach(button => button.disabled = false)
     }
   }
   return form
 }
+
+export function grantTable(resources: PermissionResource[], role: Role, grants?: Grant[]) {
+  const selected = new Map(grants?.map(grant => [grant.resource, grant.actions]))
+  const actions = permissions.filter(action => resources.some(resource => resource.roles[role].includes(action)))
+  return '<div class="table-wrap permission-matrix"><table><thead><tr><th scope="col">เมนู / ข้อมูล</th>' +
+    actions.map(key => '<th scope="col">' + permissionLabels[key] + '</th>').join('') + '</tr></thead><tbody>' +
+    resources.map(resource => '<tr><th scope="row">' + html(resource.label) + '</th>' +
+      actions.map(action => '<td>' + (resource.roles[role].includes(action) ?
+        '<input type="checkbox" name="' + html(resource.key + ':' + action) + '" aria-label="' + html(resource.label + ' · ' + permissionLabels[action]) +
+        '"' + (!grants || selected.get(resource.key)?.includes(action) ? ' checked' : '') + (grants ? '' : ' disabled') + '>' : '—') + '</td>').join('') + '</tr>').join('') +
+    '</tbody></table></div>'
+}
+
+export function enforceGrantView(form: HTMLFormElement) {
+  form.addEventListener('change', event => {
+    const box = event.target
+    if (!(box instanceof HTMLInputElement) || box.type !== 'checkbox') return
+    const [key, action] = box.name.split(':')
+    const view = form.elements.namedItem(key + ':view')
+    if (!(view instanceof HTMLInputElement)) return
+    if (action !== 'view' && box.checked) view.checked = true
+    if (action === 'view' && !box.checked) {
+      for (const item of form.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) if (item.name.startsWith(key + ':')) item.checked = false
+    }
+  })
+}
+
+export const readGrants = (data: FormData, resources: PermissionResource[]): Grant[] => resources.map(({ key }) => ({
+  resource: key, actions: permissions.filter(action => data.has(key + ':' + action)),
+})).filter(row => row.actions.length)
 
 export function renderAudit(outlet: HTMLElement, api: Api, target = '') {
   let page = 1
@@ -95,37 +130,18 @@ function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
     function draw() {
       const profile = rows.find(row => row.id === pick.value)
       const role = profile?.baseRole ?? pick.value as 'admin' | ProfileRole
-      const selected = new Map(profile?.grants.map(grant => [grant.resource, grant.actions]))
-      const has = (resource: PermissionResource, action: Permission) =>
-        profile ? selected.get(resource.key)?.includes(action) : resource.roles[role].includes(action)
       duplicate.disabled = role === 'admin'
       matrix.innerHTML = '<form>' + (profile ? '<div class="filters"><label>ชื่อชุดสิทธิ์ <input name="name" required maxlength="80" value="' +
         html(profile.name) + '"></label><span>' + roleName(role) + '</span></div>' :
         '<p class="management-note">บทบาทมาตรฐาน · ' + roleName(role) + '</p>') +
-        '<div class="table-wrap permission-matrix"><table><thead><tr><th scope="col">เมนู / ข้อมูล</th>' +
-        permissions.map(key => '<th scope="col">' + permissionLabels[key] + '</th>').join('') + '</tr></thead><tbody>' +
-        resources.map(resource => '<tr><th scope="row">' + html(resource.label) + '</th>' +
-          permissions.map(action => '<td>' + (resource.roles[role].includes(action) ?
-            '<input type="checkbox" name="' + html(resource.key + ':' + action) + '" aria-label="' + html(resource.label + ' · ' + permissionLabels[action]) +
-            '"' + (has(resource, action) ? ' checked' : '') + (profile ? '' : ' disabled') + '>' : '—') + '</td>').join('') + '</tr>').join('') +
-        '</tbody></table></div>' + (profile ? '<div class="panel-head">' + primary('ตรวจและบันทึกสิทธิ์') + '</div>' : '') + '</form>'
+        grantTable(resources, role, profile?.grants) + (profile ? '<div class="panel-head">' + primary('ตรวจและบันทึกสิทธิ์') + '</div>' : '') + '</form>'
       if (!profile) return
       const form = element<HTMLFormElement>('form', matrix)
-      form.onchange = event => {
-        const box = event.target
-        if (!(box instanceof HTMLInputElement) || box.type !== 'checkbox') return
-        const [key, action] = box.name.split(':')
-        const view = form.elements.namedItem(key + ':view')
-        if (!(view instanceof HTMLInputElement)) return
-        if (action !== 'view' && box.checked) view.checked = true
-        if (action === 'view' && !box.checked) {
-          for (const item of form.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) if (item.name.startsWith(key + ':')) item.checked = false
-        }
-      }
+      enforceGrantView(form)
       form.onsubmit = event => {
         event.preventDefault()
         const data = new FormData(form)
-        const grants = resources.map(({ key }) => ({ resource: key, actions: permissions.filter(action => data.has(key + ':' + action)) })).filter(row => row.actions.length)
+        const grants = readGrants(data, resources)
         const current = new Set(profile.grants.flatMap(grant => grant.actions.map(action => grant.resource + ':' + action)))
         const proposed = new Set(grants.flatMap(grant => grant.actions.map(action => grant.resource + ':' + action)))
         const changes = (keys: Set<string>, other: Set<string>) => [...keys].filter(key => !other.has(key)).map(value => {
@@ -216,7 +232,7 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
           '<label class="full check"><input type="checkbox" required> ยืนยันการเปลี่ยนแปลงบัญชีและสิทธิ์</label>', 'บันทึกบัญชี', async data => {
             await ui.api('/api/manage/users', 'PATCH', {
               email: user.email, firstName: data.get('firstName'), lastName: data.get('lastName'), role: data.get('role'),
-              status: data.get('status'), revision: user.revision, permissionProfile: data.get('profile') || null,
+              status: data.get('status'), revision: user.revision, profileRevision: user.profileRevision, permissionProfile: data.get('profile') || null,
             })
             ui.notify('บันทึกบัญชีแล้ว')
             await load()

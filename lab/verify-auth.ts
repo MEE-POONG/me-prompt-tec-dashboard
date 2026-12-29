@@ -3,13 +3,17 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { unzipSync, strFromU8 } from 'fflate'
+import sharp from 'sharp'
 import { defaultGeneral } from './ui/management-contracts.ts'
 import { test } from 'node:test'
 import { startDatabase } from './database.ts'
 import { startApp } from './server.ts'
 import { configuredAuth } from './auth-providers.ts'
+import { accountEmail } from './account-email.ts'
 import type { AuthOptions } from './auth.ts'
-import type { RecordData } from './ui/contracts.ts'
+import { maxFileBytes, type RecordData } from './ui/contracts.ts'
+
+const pngAvatar = (background: string) => sharp({ create: { width: 480, height: 320, channels: 3, background } }).png().toBuffer()
 
 test('Google URL uses the exact local callback, PKCE and OpenID scope', () => {
   const origin = 'http://127.0.0.1:10003'
@@ -34,6 +38,17 @@ test('Google credentials support the existing AUTH names and prefer a complete p
   assert.equal(clientId({ ...auth, MEPT_GOOGLE_ID: 'partial-client' }), 'existing-client')
   assert.equal(clientId({ ...auth, MEPT_GOOGLE_ID: 'lab-client', MEPT_GOOGLE_SECRET: 'lab-secret' }), 'lab-client')
   assert.equal(configuredAuth({ AUTH_GOOGLE_ID: 'client', MEPT_GOOGLE_SECRET: 'unrelated-secret' }).google, null)
+})
+
+test('backoffice mail contains a themed HTML and plain text version and accepts a canonical public origin', () => {
+  const link = 'https://backoffice.example.test/#reset-password/dummy'
+  const mail = accountEmail({ title: 'ตั้งรหัสผ่านใหม่', message: '<ตัวอย่าง>', detail: 'ใช้ได้ครั้งเดียว', action: { label: 'ตั้งรหัสผ่าน', href: link } })
+  assert.match(mail.html, /href="https:\/\/backoffice.example.test\/#reset-password\/dummy"/)
+  assert.match(mail.html, /&lt;ตัวอย่าง&gt;/)
+  assert.match(mail.html, /bgcolor="#161c2f"/)
+  assert.ok(mail.text.includes(link))
+  assert.equal(configuredAuth({ MEPT_PUBLIC_ORIGIN: 'https://backoffice.example.test/' }).publicOrigin, 'https://backoffice.example.test')
+  assert.throws(() => configuredAuth({ MEPT_PUBLIC_ORIGIN: 'https://backoffice.example.test/untrusted' }), /HTTPS origin/)
 })
 
 test('website edits and AI Express edits use their configured MongoDB databases', async t => {
@@ -72,9 +87,16 @@ test('website edits and AI Express edits use their configured MongoDB databases'
   await post('/api/examples', {}, 404)
   await post('/api/records/WebsiteContent', { key: 'story.start', th: 'ข้อมูลเว็บไซต์' }, 201)
   await post('/api/records/AiExpressSoftware', { title: 'Sync tool', repo: 'test/sync-tool', sequence: 1 }, 201)
+  const dept = await post('/api/manage/departments', { name: 'Design' }, 200)
+  await post('/api/manage/departments', { name: ' design ' }, 409)
+  const pos = await post('/api/manage/positions', { departmentId: dept.id, name: 'Lead', grants: [] }, 200)
+  await post('/api/manage/positions', { departmentId: dept.id, name: 'lead', grants: [] }, 409)
+  await post('/api/records/Person', { slug: 'web-lead', displayName: 'Lead', positionId: pos.id }, 201)
 
   assert.equal(await database.authClient.backofficeAccount.count({ where: { email } }), 1)
   assert.equal(await database.client.backofficeAccount.count({ where: { email } }), 0)
+  assert.equal(await database.authClient.backofficeDepartment.count({}), 0)
+  assert.equal(await database.client.person.count({ where: { positionId: pos.id, isStaff: true } }), 1)
   assert.match(JSON.stringify(await database.client.$runCommandRaw({ count: 'website_content' })), /"n":1/)
   assert.match(JSON.stringify(await database.authClient.$runCommandRaw({ count: 'website_content' })), /"n":0/)
   assert.match(JSON.stringify(await database.aiExpressClient.$runCommandRaw({ count: 'ai_express_software' })), /"n":1/)
@@ -159,6 +181,20 @@ test('two backoffices share an existing owner and both content sources', async t
     const { rows } = await read.json()
     assert.deepEqual(rows.map((row: RecordData) => row[field]), [expected])
   }
+  const profile = await fetch(primary.url + '/api/manage/me', { headers: primarySession }).then(response => response.json())
+  assert.equal(profile.avatarUrl, null)
+  const avatar = await pngAvatar('#6040af')
+  const saved = await fetch(primary.url + '/api/manage/me', {
+    method: 'PATCH', headers: { ...primarySession, 'Content-Type': 'application/json', 'X-MEPT-Lab': '1' },
+    body: JSON.stringify({ account: owner, revision: profile.revision, firstName: profile.firstName, lastName: profile.lastName,
+      codingSkills: '', skills: '', avatar: avatar.toString('base64') }),
+  })
+  assert.equal(saved.status, 200)
+  const avatarUrl = (await saved.json()).avatarUrl
+  const sharedPhoto = await fetch(colleague.url + avatarUrl, { headers: colleagueSession })
+  assert.equal(sharedPhoto.status, 200)
+  assert.equal(sharedPhoto.headers.get('Content-Type'), 'image/webp')
+  await sharedPhoto.arrayBuffer()
   assert.equal(await temporary.authClient.backofficeAccount.count({}), 0)
   assert.equal(await second.authClient.backofficeAccount.count({}), 1)
   assert.equal(await second.authClient.backofficeAccessSession.count({}), 2)
@@ -198,6 +234,8 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
   const password = 'Setup-Q8'
   const ownerTemp = 'Example-bootstrap-password'
   const deliveries = new Map<string, string>()
+  const recoveryLinks = new Map<string, string[]>()
+  const changed = new Set<string>()
   let rejects = true
   let inFlight: Promise<void> | undefined
   let release!: () => void
@@ -209,7 +247,7 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     ['third-party', { email: googleApplicant, subject: 'member-1', authoritative: false }],
     ['outsider', { email: outsideEmail, subject: 'none-1', authoritative: true }],
   ])
-  const server = app = await startApp(database, { authOptions: {
+  const server: Awaited<ReturnType<typeof startApp>> = app = await startApp(database, { authOptions: {
     ownerEmail: owner, ownerTemporaryPassword: ownerTemp,
     mail: {
       canSend: email => email.endsWith('@example.test') && email !== blockedMail,
@@ -218,6 +256,12 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
         if (email === applicant && inFlight) { observeSend(); await inFlight }
         deliveries.set(email, password)
       },
+      async sendRecovery({ email, link, minutes }) {
+        assert.equal(minutes, 30)
+        assert.equal(new URL(link).origin, server.url)
+        recoveryLinks.set(email, [...(recoveryLinks.get(email) ?? []), link])
+      },
+      async sendPasswordChanged(email) { changed.add(email) },
     },
     google(origin) {
       const provider = configuredAuth({ AUTH_GOOGLE_ID: 'test-client', AUTH_GOOGLE_SECRET: 'test-secret' }).google!(origin)
@@ -502,5 +546,182 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     const workbook = unzipSync(new Uint8Array(await xlsx.arrayBuffer()))
     assert.match(strFromU8(workbook['xl/workbook.xml']), /ME Reports/)
     assert.match(strFromU8(workbook['xl/worksheets/sheet1.xml']), /2025-01-10/)
+  })
+
+  await t.test('position permissions, protected personnel links, suspension and legacy staff work through the API', async t => {
+    const department = await admin.call('/api/manage/departments', 'POST', { name: 'Product Design' })
+    const otherDepartment = await admin.call('/api/manage/departments', 'POST', { name: 'Engineering' })
+    await admin.call('/api/manage/departments', 'POST', { name: ' ＰＲＯＤＵＣＴ  design ' }, 409)
+    const grants = [
+      { resource: 'Person', actions: ['view', 'update'] }, { resource: 'WebsiteContent', actions: ['view', 'create', 'update'] },
+      { resource: 'Settings', actions: ['view'] },
+    ]
+    const input = { name: 'Lead', departmentId: department.id, grants }
+    const position = await admin.call('/api/manage/positions', 'POST', input)
+    await admin.call('/api/manage/positions', 'POST', { ...input, name: ' lead ' }, 409)
+    await admin.call('/api/manage/positions', 'POST', { ...input, departmentId: otherDepartment.id })
+    const concurrent = await Promise.all(['Specialist', ' specialist '].map(name => fetch(server.url + '/api/manage/positions', {
+      method: 'POST', headers: { Cookie: 'meptAccount=' + admin.jar.get('meptAccount'), 'Content-Type': 'application/json', 'X-MEPT-Lab': '1' },
+      body: JSON.stringify({ ...input, name }),
+    })))
+    assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 409])
+    await Promise.all(concurrent.map(response => response.json()))
+    await admin.call('/api/manage/positions', 'POST', { ...input, name: 'Owner', grants: [{ resource: 'Users', actions: ['view', 'manage'] }] }, 422)
+    await admin.call('/api/manage/departments', 'DELETE', { id: department.id, revision: 0 }, 409)
+
+    await emailMember.call('/api/account/login', 'POST', { email: applicant, password })
+    const beforeLink = emailMember.jar.get('meptAccount')
+    const path = '/api/records/Person'
+    const person = await admin.call(path, 'POST', { slug: 'design-lead', displayName: 'Design Lead', positionId: position.id, accountEmail: applicant }, 201)
+    assert.equal(person.positionLabel, 'Product Design / Lead')
+    assert.equal(person.isStaff, true)
+    assert.equal(person.title, 'Lead')
+    await admin.call(path, 'POST', { slug: 'invalid-link', displayName: 'Another', accountEmail: applicant }, 409)
+    assert.equal((await admin.call(path + '?q=invalid-link')).total, 0)
+    await admin.call(path + '/' + person.id, 'DELETE', undefined, 409)
+    await admin.call('/api/manage/positions', 'DELETE', { id: position.id, revision: 0 }, 409)
+    await emailMember.call('/api/catalog', 'GET', undefined, 401)
+    await emailMember.call('/api/account/login', 'POST', { email: applicant, password })
+    const memberCatalog = await emailMember.call('/api/catalog')
+    assert.deepEqual(memberCatalog.models.map((row: RecordData) => row.name), ['WebsiteContent', 'Person'])
+    assert.equal(memberCatalog.management.settingsWrite, false)
+    await emailMember.call('/api/manage/general')
+    await emailMember.call('/api/manage/preferences', 'PATCH', { revision: 0, values: {} }, 403)
+    await emailMember.call('/api/manage/organization', 'GET', undefined, 403)
+    await emailMember.call('/api/records/Project', 'GET', undefined, 403)
+    await emailMember.call('/api/records/WebsiteContent', 'POST', { key: 'position.allowed', th: 'Granted' }, 201)
+    const record = await emailMember.call(path + '/' + person.id)
+    assert.equal(Object.hasOwn(record, 'accountEmail'), false)
+    await emailMember.call(path + '/' + person.id, 'PATCH', { positionId: null }, 403)
+    await emailMember.call(path + '/' + person.id, 'PATCH', { accountEmail: null }, 403)
+
+    const profile = await emailMember.call('/api/manage/me')
+    assert.equal(profile.position, 'Lead')
+    const profileInput = { firstName: 'Design', lastName: 'Lead', codingSkills: 'TypeScript\nReact', skills: 'ออกแบบ UI', revision: profile.revision }
+    await emailMember.call('/api/manage/me', 'PATCH', { ...profileInput, email: owner }, 422)
+    await emailMember.call('/api/manage/me', 'PATCH', { ...profileInput, codingSkills: 'x'.repeat(1601) }, 422)
+    await emailMember.call('/api/manage/me', 'PATCH', profileInput)
+    await emailMember.call('/api/manage/me', 'PATCH', profileInput, 409)
+    assert.equal((await emailMember.call('/api/session')).account.firstName, 'Design')
+    assert.equal((await emailMember.call('/api/manage/me')).codingSkills, 'TypeScript\nReact')
+    assert.notEqual((await admin.call('/api/manage/me')).firstName, 'Design')
+
+    await admin.call('/api/manage/positions', 'PATCH', { ...input, id: position.id, revision: 0, grants: [{ resource: 'Person', actions: ['view'] }] })
+    await emailMember.call('/api/records/WebsiteContent', 'GET', undefined, 403)
+    await emailMember.call('/api/account/forgot-password', 'POST', { email: applicant }, 202)
+    await t.waitFor(() => assert.equal(recoveryLinks.get(applicant)?.length, 1))
+    const resetToken = new URL(recoveryLinks.get(applicant)![0]).hash.split('/').at(-1)
+    await admin.call('/api/manage/personnel-duty', 'PATCH', { id: person.id, revision: null, suspended: true })
+    const suspended = await admin.call(path + '/' + person.id)
+    assert.equal(suspended.isStaff, false)
+    assert.ok(suspended.suspendedAt)
+    await emailMember.call('/api/catalog', 'GET', undefined, 401)
+    await emailMember.call('/api/account/login', 'POST', { email: applicant, password }, 401)
+    await admin.call('/api/manage/personnel-duty', 'PATCH', { id: person.id, revision: null, suspended: false }, 409)
+    await admin.call('/api/manage/personnel-duty', 'PATCH', { id: person.id, revision: suspended.dutyRevision, suspended: false })
+    assert.equal((await admin.call(path + '/' + person.id)).isStaff, true)
+    await emailMember.call('/api/catalog', 'GET', undefined, 401)
+    await emailMember.call('/api/account/reset-password', 'POST', { token: resetToken, password: 'Should-not-apply' }, 422)
+    await emailMember.call('/api/account/login', 'POST', { email: applicant, password })
+    await admin.call(path + '/' + person.id, 'PATCH', { accountEmail: null })
+    await emailMember.call('/api/catalog', 'GET', undefined, 401, { Cookie: 'meptAccount=' + beforeLink })
+    await emailMember.call('/api/catalog', 'GET', undefined, 401)
+    await emailMember.call('/api/account/login', 'POST', { email: applicant, password })
+    await emailMember.call('/api/records/Project')
+
+    const legacy = await database.client.person.create({ data: { slug: 'legacy-lead', displayName: 'Legacy', isStaff: true } })
+    const edited = await admin.call(path + '/' + legacy.id, 'PATCH', { biography: 'Former title and staff are preserved' })
+    assert.equal(edited.legacyStaff, true)
+    assert.equal(edited.isStaff, true)
+    await admin.call('/api/manage/personnel-duty', 'PATCH', { id: legacy.id, revision: null, suspended: true })
+    const legacySuspended = await admin.call(path + '/' + legacy.id)
+    assert.equal(legacySuspended.isStaff, false)
+    await admin.call('/api/manage/personnel-duty', 'PATCH', { id: legacy.id, revision: legacySuspended.dutyRevision, suspended: false })
+    assert.equal((await admin.call(path + '/' + legacy.id)).isStaff, true)
+  })
+
+  await t.test('profile avatars validate files and can be uploaded, replaced and removed by their owner', async () => {
+    const initial = await emailMember.call('/api/manage/me')
+    assert.equal(initial.avatarUrl, null)
+    const avatar = await pngAvatar('#3170be')
+    const save = {
+      account: applicant, revision: initial.revision, firstName: initial.firstName, lastName: initial.lastName,
+      codingSkills: initial.codingSkills, skills: initial.skills, avatar: avatar.toString('base64'),
+    }
+    const other = await admin.call('/api/manage/me')
+    await admin.call('/api/manage/me', 'PATCH', { ...save, revision: other.revision }, 409)
+    await emailMember.call('/api/manage/me', 'PATCH', { ...save, avatar: Buffer.from('not an image').toString('base64') }, 422)
+    await emailMember.call('/api/manage/me', 'PATCH', { ...save, avatar: Buffer.alloc(maxFileBytes + 1).toString('base64') }, 422)
+    assert.equal((await emailMember.call('/api/manage/me')).revision, initial.revision)
+    const first = await emailMember.call('/api/manage/me', 'PATCH', save)
+    assert.match(first.avatarUrl, /^\/api\/manage\/me\/avatar\?v=/)
+    assert.equal((await emailMember.call('/api/session')).account.avatarUrl, first.avatarUrl)
+    const get = (url: string, jar: Map<string, string>) => fetch(server.url + url, {
+      headers: { Cookie: [...jar].map(([key, value]) => key + '=' + value).join('; ') },
+    })
+    await client().call(first.avatarUrl, 'GET', undefined, 401)
+    await admin.call(first.avatarUrl, 'GET', undefined, 404)
+    const image = await get(first.avatarUrl, emailMember.jar)
+    assert.equal(image.status, 200)
+    assert.equal(image.headers.get('Cache-Control'), 'no-store')
+    assert.equal(image.headers.get('Cross-Origin-Resource-Policy'), 'same-origin')
+    assert.equal(image.headers.get('Content-Type'), 'image/webp')
+    const rendered = Buffer.from(await image.arrayBuffer())
+    const size = await sharp(rendered).metadata()
+    assert.equal(size.format, 'webp')
+    assert.deepEqual([size.width, size.height], [256, 256])
+    const edited = await emailMember.call('/api/manage/me', 'PATCH', { ...save, revision: first.revision, avatar: undefined, skills: 'ออกแบบ UI และเขียนคู่มือ' })
+    assert.equal(edited.avatarUrl, first.avatarUrl)
+    await emailMember.call('/api/manage/me', 'PATCH', { ...save, revision: first.revision, avatar: null }, 409)
+    const replacement = await pngAvatar('#376455')
+    const next = await emailMember.call('/api/manage/me', 'PATCH', { ...save, revision: edited.revision, avatar: replacement.toString('base64') })
+    assert.notEqual(next.avatarUrl, first.avatarUrl)
+    await emailMember.call(first.avatarUrl, 'GET', undefined, 404)
+    const newImage = await get(next.avatarUrl, emailMember.jar)
+    assert.equal(newImage.status, 200)
+    assert.notDeepEqual(Buffer.from(await newImage.arrayBuffer()), rendered)
+    assert.equal(await database.authClient.backofficeProfileAvatar.count({}), 1)
+    const removed = await emailMember.call('/api/manage/me', 'PATCH', { ...save, revision: next.revision, avatar: null })
+    assert.equal(removed.avatarUrl, null)
+    assert.equal((await emailMember.call('/api/session')).account.avatarUrl, null)
+    await emailMember.call(next.avatarUrl, 'GET', undefined, 404)
+    assert.equal(await database.authClient.backofficeProfileAvatar.count({}), 0)
+  })
+
+  await t.test('self-service password recovery is private, expires and revokes sessions after one successful use', async t => {
+    const requester = client()
+    const requestPath = '/api/account/forgot-password'
+    const confirmPath = '/api/account/reset-password'
+    const accepted = await requester.call(requestPath, 'POST', { email: googleApplicant }, 202)
+    assert.deepEqual(await requester.call(requestPath, 'POST', { email: 'unknown@example.test' }, 202), accepted)
+    assert.deepEqual(await requester.call(requestPath, 'POST', { email: blockedMail }, 202), accepted)
+    await t.waitFor(() => assert.equal(recoveryLinks.get(googleApplicant)?.length, 1))
+    assert.equal(recoveryLinks.has('unknown@example.test'), false)
+    assert.equal(recoveryLinks.has(blockedMail), false)
+    const getToken = (index: number) => new URL(recoveryLinks.get(googleApplicant)![index]).hash.split('/').at(-1)
+    await googleMember.call('/api/catalog')
+    await database.authClient.backofficePasswordReset.updateMany({ where: { email: googleApplicant }, data: { expiresAt: new Date(0) } })
+    await requester.call(confirmPath, 'POST', { token: getToken(0), password: 'New-password-01' }, 422)
+    await requester.call(requestPath, 'POST', { email: googleApplicant }, 202)
+    await t.waitFor(() => assert.equal(recoveryLinks.get(googleApplicant)?.length, 2))
+    const raw = getToken(1)
+    const saved = await database.authClient.backofficePasswordReset.findMany({ where: { email: googleApplicant } })
+    assert.ok(saved.every(row => row.digest !== raw))
+    await requester.call(confirmPath, 'POST', { token: raw, password: 'short' }, 422)
+    const newPassword = 'New-password-01'
+    const simultaneous = await Promise.all(Array.from({ length: 2 }, () => fetch(server.url + confirmPath, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MEPT-Lab': '1' },
+      body: JSON.stringify({ token: raw, password: newPassword }),
+    })))
+    assert.equal(simultaneous.filter(response => response.status === 200).length, 1)
+    assert.ok(simultaneous.every(response => [200, 409, 422].includes(response.status)))
+    await Promise.all(simultaneous.map(response => response.json()))
+    await t.waitFor(() => assert.ok(changed.has(googleApplicant)))
+    await requester.call(confirmPath, 'POST', { token: raw, password: newPassword }, 422)
+    await googleMember.call('/api/catalog', 'GET', undefined, 401)
+    await requester.call('/api/catalog', 'GET', undefined, 401)
+    await requester.call('/api/account/login', 'POST', { email: googleApplicant, password }, 401)
+    await requester.call('/api/account/login', 'POST', { email: googleApplicant, password: newPassword }, 200)
+    assert.equal(await database.authClient.backofficePasswordReset.count({ where: { email: googleApplicant } }), 0)
   })
 })

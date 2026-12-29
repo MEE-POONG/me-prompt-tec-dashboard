@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto'
-import type { createAccountAuth } from './auth.ts'
+import sharp from 'sharp'
+import type { AuthenticatedAccount, createAccountAuth } from './auth.ts'
 import { audit } from './audit.ts'
-import type { BackofficeAccount, DatabaseClient } from './database-types.ts'
+import type { DatabaseClient } from './database-types.ts'
 import { validateGrants, type permissionCheck } from './permissions.ts'
-import type { RecordData } from './ui/contracts.ts'
-import { defaultPreferences, preferenceOptions, type GeneralSettings, type PermissionResource, type Preferences } from './ui/management-contracts.ts'
+import { rasterMime, resourceImageMime } from './resource-images.ts'
+import { fileLimitLabel, maxFileBase64Length, maxFileBytes, profileAvatarUrl, type RecordData } from './ui/contracts.ts'
+import { defaultPreferences, preferenceOptions, profileSkillLimit, type GeneralSettings, type PermissionResource, type PersonalProfile, type Preferences } from './ui/management-contracts.ts'
 
 const pageSize = 20
 const statuses = ['pending', 'approved', 'suspended']
 type Auth = Awaited<ReturnType<typeof createAccountAuth>>
 type Query = {
-  auth: Auth; actor: BackofficeAccount; db: DatabaseClient; url: URL; origin: string
+  auth: Auth; actor: AuthenticatedAccount; db: DatabaseClient; url: URL; origin: string
   method: string | undefined; body: () => Promise<RecordData | null>
   can: ReturnType<typeof permissionCheck>; resources: PermissionResource[]
 }
@@ -30,6 +32,30 @@ const readEmail = (value: unknown) => {
 const roleFor = (value: unknown) => value === 'viewer' || value === 'editor' ? value : fail(422, 'บทบาทไม่ถูกต้อง')
 const readRevision = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < 2147483647 ? value : fail(422, 'รุ่นข้อมูลไม่ถูกต้อง')
+const profileVersion = (value: number) => value ? { profileRevision: value }
+  : { OR: [{ profileRevision: 0 }, { profileRevision: null }, { profileRevision: { isSet: false } }] }
+function skillText(value: unknown) {
+  const result = typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : null
+  if (result === null || result.length > profileSkillLimit || /[\p{Cc}\p{Cf}]/u.test(result.replaceAll('\n', ''))) {
+    return fail(422, 'ข้อความทักษะไม่ถูกต้องหรือยาวเกินกำหนด')
+  }
+  return result
+}
+
+async function readProfileAvatar(value: unknown) {
+  if (value === null) return null
+  if (typeof value !== 'string' || !value.length) {
+    return fail(422, 'อ่านไฟล์รูปโปรไฟล์ไม่ได้')
+  }
+  if (value.length > maxFileBase64Length) return fail(422, 'รูปโปรไฟล์ขนาดเกิน ' + fileLimitLabel)
+  if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return fail(422, 'อ่านไฟล์รูปโปรไฟล์ไม่ได้')
+  const bytes = Buffer.from(value, 'base64')
+  if (bytes.length > maxFileBytes) return fail(422, 'รูปโปรไฟล์ขนาดเกิน ' + fileLimitLabel)
+  if (!resourceImageMime(rasterMime(bytes))) return fail(422, 'รูปโปรไฟล์รองรับ JPG, PNG, WebP และ GIF')
+  try {
+    return await sharp(bytes, { limitInputPixels: 40_000_000 }).autoOrient().resize(256, 256, { position: 'centre' }).webp({ quality: 84 }).toBuffer()
+  } catch { return fail(422, 'อ่านรูปโปรไฟล์ไม่ได้ กรุณาเลือกไฟล์รูปอื่น') }
+}
 const object = (value: unknown): value is RecordData => !!value && typeof value === 'object' && !Array.isArray(value)
 const readPage = (url: URL) => Math.max(1, Math.min(10000, Number.parseInt(url.searchParams.get('page') ?? '', 10) || 1))
 
@@ -80,6 +106,42 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
   const requireOwner = () => { if (!admin) fail(403, 'เฉพาะผู้ดูแลสูงสุด') }
   const requireSettings = () => { if (!can('Settings', isRead ? 'view' : 'update')) fail(403, 'บัญชีนี้ไม่มีสิทธิ์ตั้งค่าระบบ') }
 
+  if (endpoint === 'me') {
+    const profile: PersonalProfile = {
+      email: actor.email, firstName: actor.firstName, lastName: actor.lastName, codingSkills: actor.codingSkills ?? '', skills: actor.skills ?? '',
+      revision: actor.profileRevision ?? 0, position: actor.personnel.position?.name ?? null, department: actor.personnel.department,
+      avatarUrl: profileAvatarUrl(actor.avatarId), recoveryAllowed: auth.recoveryAllowed(actor.email),
+    }
+    if (isRead) return profile
+    if (method !== 'PATCH') return fail(405, 'วิธีเรียกใช้ไม่รองรับ')
+    const input = await body()
+    const version = readRevision(input?.revision)
+    if (!input || Object.keys(input).some(key => !['revision', 'firstName', 'lastName', 'codingSkills', 'skills', 'account', 'avatar'].includes(key))) {
+      return fail(422, 'ช่องข้อมูลโปรไฟล์ไม่ถูกต้อง')
+    }
+    const changesAvatar = Object.hasOwn(input, 'avatar')
+    if ((changesAvatar || Object.hasOwn(input, 'account')) && input.account !== actor.email) {
+      return fail(409, 'บัญชีหลังบ้านเปลี่ยนแล้ว กรุณาเปิดหน้าโปรไฟล์อีกครั้ง')
+    }
+    if (version !== profile.revision) return fail(409, 'โปรไฟล์ถูกเปลี่ยนแล้ว กรุณาโหลดข้อมูลใหม่')
+    const firstName = text(input.firstName, 80)
+    const lastName = text(input.lastName, 80)
+    if (!firstName || !lastName) return fail(422, 'กรุณากรอกชื่อและนามสกุล')
+    const fields = { firstName, lastName, codingSkills: skillText(input.codingSkills), skills: skillText(input.skills) }
+    const avatar = changesAvatar ? await readProfileAvatar(input.avatar) : null
+    const avatarId = changesAvatar ? (avatar ? randomUUID() : null) : actor.avatarId
+    await db.$transaction(async tx => {
+      const updated = await tx.backofficeAccount.updateMany({
+        where: { email: actor.email, status: 'approved', revision: actor.revision, ...profileVersion(version) },
+        data: { ...fields, profileRevision: version + 1, ...(changesAvatar && { avatarId }) },
+      })
+      if (!updated.count) fail(409, 'โปรไฟล์ถูกเปลี่ยนแล้ว กรุณาโหลดข้อมูลใหม่')
+      if (avatar && avatarId) await tx.backofficeProfileAvatar.create({ data: { id: avatarId, bytes: avatar } })
+      if (changesAvatar && actor.avatarId) await tx.backofficeProfileAvatar.deleteMany({ where: { id: actor.avatarId } })
+    })
+    return { ...profile, ...fields, revision: version + 1, avatarUrl: profileAvatarUrl(avatarId) }
+  }
+
   if (endpoint === 'preferences' || endpoint === 'general') {
     requireSettings()
     const general = endpoint === 'general'
@@ -114,7 +176,9 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
   if (endpoint === 'security' && isRead) {
     requireSettings()
     const sessions = await db.backofficeAccessSession.findMany({
-      where: { email: actor.email, accountRevision: actor.revision, expiresAt: { gt: new Date() } },
+      where: { email: actor.email, accountRevision: actor.revision, expiresAt: { gt: new Date() },
+        ...(actor.personnel.stamp ? { personnelStamp: actor.personnel.stamp } : { OR: [{ personnelStamp: null }, { personnelStamp: { isSet: false } }] }),
+      },
       select: { expiresAt: true }, orderBy: { expiresAt: 'desc' }, take: 100,
     })
     return { policy: auth.securityPolicy, lastLoginAt: actor.lastLoginAt, sessions }
@@ -135,7 +199,7 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
       })
       return { ok: true }
     }
-    const where = { target: actor.email, action: { in: ['approve', 'reset', 'accountUpdate', 'sessionRevoke'] } }
+    const where = { target: actor.email, action: { in: ['approve', 'reset', 'passwordChanged', 'accountUpdate', 'sessionRevoke'] } }
     const rows = await db.backofficeAudit.findMany({
       where, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: 20,
       select: { id: true, action: true, occurredAt: true },
@@ -168,7 +232,7 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
     }
     const select = {
       email: true, firstName: true, lastName: true, role: true, revision: true, status: true, lastLoginAt: true,
-      requestedAt: true, permissionProfile: true, onboardingRequired: true,
+      requestedAt: true, permissionProfile: true, onboardingRequired: true, profileRevision: true,
     }
     const [accounts, total] = await Promise.all([
       db.backofficeAccount.findMany({ where, select, orderBy: { email: 'asc' }, skip, take: pageSize }),
@@ -177,6 +241,7 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
     const rows = accounts.map(row => ({
       email: row.email, firstName: row.firstName, lastName: row.lastName, role: row.role, revision: row.revision, status: row.status,
       lastLoginAt: row.lastLoginAt, requestedAt: row.requestedAt, permissionProfile: row.permissionProfile,
+      profileRevision: row.profileRevision ?? 0,
       onboardingRequired: row.onboardingRequired, protected: row.email === auth.owner || row.role === 'admin', mailAllowed: auth.mailAllowed(row.email),
     }))
     return { rows, total, page, size: pageSize }
@@ -196,6 +261,7 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
     const input = await body()
     const email = readEmail(input?.email)
     const revision = readRevision(input?.revision)
+    const editedProfile = input?.profileRevision === undefined ? undefined : readRevision(input.profileRevision)
     const role = roleFor(input?.role)
     const status = clean(input?.status)
     const firstName = text(input?.firstName ?? '', 80)
@@ -206,6 +272,8 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
       if (!user) return fail(404, 'ไม่พบบัญชี')
       if (email === auth.owner || user.role === 'admin') return fail(403, 'บัญชีผู้ดูแลสูงสุดได้รับการคุ้มครอง')
       if (user.revision !== revision) return fail(409, 'บัญชีถูกแก้ไขพร้อมกัน กรุณาโหลดข้อมูลใหม่')
+      const profileRevision = user.profileRevision ?? 0
+      if (editedProfile !== undefined && profileRevision !== editedProfile) return fail(409, 'โปรไฟล์บัญชีถูกแก้ไข กรุณาโหลดข้อมูลใหม่')
       if (!statuses.includes(status) || (user.status === 'pending') !== (status === 'pending') ||
         status === 'pending' && permissionProfile || status === 'approved' && user.status === 'suspended' && user.onboardingRequired && !user.passwordHash) {
         return fail(422, 'สถานะบัญชีต้องผ่านขั้นตอนอนุมัติเดิม')
@@ -215,10 +283,13 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
         if (profile?.baseRole !== role) fail(422, 'ชุดสิทธิ์ไม่ตรงกับบทบาท')
       }
       const accessChanged = user.role !== role || user.status !== status || user.permissionProfile !== permissionProfile
-      if (!accessChanged && user.firstName === firstName && user.lastName === lastName) return { ok: true }
+      const nameChanged = user.firstName !== firstName || user.lastName !== lastName
+      if (!accessChanged && !nameChanged) return { ok: true }
       const updated = await tx.backofficeAccount.updateMany({
-        where: { email, revision, mailLease: '' },
-        data: { firstName, lastName, role, status, permissionProfile, revision: { increment: 1 } },
+        where: { email, revision, mailLease: '', ...profileVersion(profileRevision) },
+        data: { firstName, lastName, role, status, permissionProfile, revision: { increment: 1 },
+          ...(nameChanged && { profileRevision: profileRevision + 1 }),
+        },
       })
       if (!updated.count) fail(409, 'บัญชีถูกแก้ไขพร้อมกันหรือกำลังส่งอีเมล')
       await tx.backofficeAccessSession.deleteMany({ where: { email } })

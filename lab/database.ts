@@ -56,6 +56,27 @@ async function ensureSharedAccountIndexes(client: DatabaseClient) {
       { key: { target: 1, occurredAt: 1 }, name: 'rebuild_backoffice_audit_target_occurredAt_idx' },
     ],
   })
+  await client.$runCommandRaw({
+    createIndexes: 'rebuild_backoffice_password_resets', indexes: [
+      { key: { email: 1 }, name: 'rebuild_backoffice_password_resets_email_idx' },
+      { key: { expiresAt: 1 }, name: 'rebuild_backoffice_password_resets_expiresAt_idx' },
+    ],
+  })
+}
+
+async function ensurePersonnelIndexes(client: DatabaseClient) {
+  await client.$runCommandRaw({ createIndexes: 'rebuild_backoffice_departments', indexes: [
+    { key: { nameKey: 1 }, name: 'rebuild_backoffice_departments_nameKey_key', unique: true },
+  ] })
+  await client.$runCommandRaw({ createIndexes: 'rebuild_backoffice_positions', indexes: [
+    { key: { departmentId: 1, nameKey: 1 }, name: 'rebuild_backoffice_positions_departmentId_nameKey_key', unique: true },
+  ] })
+  await client.$runCommandRaw({ createIndexes: 'rebuild_backoffice_personnel_links', indexes: [
+    { key: { assignmentKey: 1 }, name: 'rebuild_backoffice_personnel_links_assignmentKey_key', unique: true },
+  ] })
+  await client.$runCommandRaw({ createIndexes: 'people', indexes: [
+    { key: { positionId: 1 }, name: 'people_positionId_idx' },
+  ] })
 }
 
 export async function startDatabase({ persistent = false, connectionUrl, sharedAccounts = false, websiteUrl, aiExpressUrl }: DatabaseOptions = {}) {
@@ -128,6 +149,9 @@ export async function startDatabase({ persistent = false, connectionUrl, sharedA
     const client = websiteUrl && websiteUrl !== url ? connect(websiteUrl) : authClient
     const aiExpressClient = websiteUrl && aiExpressUrl && aiExpressUrl !== websiteUrl ? connect(aiExpressUrl) : client
     if (client !== authClient) await requireReplicaSet(client, 'DATABASE_URL')
+    if (sharedAccounts || client !== authClient) await ensurePersonnelIndexes(client).catch(() => {
+      throw new Error('เตรียมดัชนีแผนกและตำแหน่งไม่สำเร็จ กรุณาตรวจสิทธิ์จัดการดัชนีของ DATABASE_URL')
+    })
     if (aiExpressClient !== client) await requireReplicaSet(aiExpressClient, 'AI_EXPRESS_MONGODB_URL')
     return {
       client, authClient, aiExpressClient, websiteMode: Boolean(websiteUrl), sharedAccounts,

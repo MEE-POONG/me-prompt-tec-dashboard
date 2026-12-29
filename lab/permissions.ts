@@ -53,6 +53,22 @@ export function permissionCheck(resources: PermissionResource[], role: Role, pro
     (!profileId || role === 'admin' || restricted.get(resource)?.includes(action) === true)
 }
 
+export function positionResources(resources: PermissionResource[]): PermissionResource[] {
+  return resources.filter(resource => resource.roles.editor.length).map(resource => ({
+    ...resource,
+    roles: {
+      ...resource.roles,
+      editor: resource.roles.admin.includes('delete') ? [...resource.roles.editor, 'delete'] : resource.roles.editor,
+    },
+  }))
+}
+
+export function positionPermissionCheck(resources: PermissionResource[], value: unknown) {
+  const grants = validateGrants(value, resources, 'editor')
+  const selected = new Map(grants?.map(grant => [grant.resource, grant.actions]))
+  return (resource: string, action: Permission) => selected.get(resource)?.includes(action) === true
+}
+
 export function recordPermission(method?: string): Permission | undefined {
   if (method === 'GET') return 'view'
   if (method === 'POST') return 'create'
