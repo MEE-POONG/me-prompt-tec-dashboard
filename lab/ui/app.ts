@@ -354,10 +354,20 @@ function removeDialog(model: CatalogEntry, row: RecordData, refresh: () => Promi
   $<HTMLButtonElement>('[data-cancel]', outlet).onclick = () => dialog.close()
   $('[data-cancel]', outlet).focus()
   const remove = $<HTMLButtonElement>('.danger', outlet)
+  const feedback = $('.form-error', outlet)
+  const isOpen = () => dialog.open && remove.isConnected
   remove.onclick = async () => {
     remove.disabled = true
-    try { await api(pathFor(model.name, getId(model, row)), 'DELETE'); dialog.close(); notify('ลบรายการแล้ว'); await refresh() }
-    catch (error) { $('.form-error', outlet).textContent = messageOf(error) }
+    feedback.textContent = ''
+    try {
+      await api(pathFor(model.name, getId(model, row)), 'DELETE')
+      if (isOpen()) dialog.close()
+      notify('ลบรายการแล้ว')
+      await refresh()
+    } catch (error) {
+      if (isOpen()) feedback.textContent = messageOf(error)
+      else notify(messageOf(error))
+    }
     finally { remove.disabled = false }
   }
 }
@@ -483,6 +493,7 @@ async function renderRecords(model: CatalogEntry, isCurrent: () => boolean) {
   let pending = 0
   let populated = false
   async function refresh() {
+    if (!isCurrent()) return
     const request = ++pending
     const fields = new FormData(filters)
     const q = String(fields.get('q') ?? '')
@@ -623,7 +634,7 @@ signout.onclick = logout
 const closeDialog = $<HTMLButtonElement>('.x', dialog)
 closeDialog.onclick = () => dialog.close()
 dialog.addEventListener('cancel', event => {
-  if (dialog.querySelector('.record-editor[aria-busy="true"]')) event.preventDefault()
+  if (dialog.querySelector('form[aria-busy="true"]')) event.preventDefault()
 })
 dialog.addEventListener('close', () => { dialogVersion++ })
 menu.onclick = () => {
