@@ -226,6 +226,55 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.equal(cleared.id, before.id)
   })
 
+  await t.test('Person | personnel validation, unique creation, protected detail and profile photo', async () => {
+    const base = records('Person')
+    const form = base + '?personnel=1'
+    const options = (await req(base + '?personnel=options')).out
+    assert.ok(options.departments.includes('เนื้อหา'))
+    assert.ok(options.positions.includes('บรรณาธิการ'))
+    const details = {
+      prefix: 'นางสาว', firstName: 'บุคลากร', lastName: 'ทดสอบ', nickname: 'ทีม', birthDate: '2001-02-28',
+      phone: '+66 81 234 5678', email: 'personnel-fixture@example.test', type: 'employee', department: 'เนื้อหา',
+      position: 'บรรณาธิการ', startDate: '2026-06-01', status: 'active', endDate: 'unused',
+    }
+    const image = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#253d6a' } }).png().toBuffer()
+    const request = { submissionId: 'de18a1cd-49b5-42d7-8cf4-88dc50ded551', details, profilePhoto: image.toString('base64') }
+    for (const invalid of [{ firstName: '' }, { birthDate: '2001-02-29' }, { phone: 'abc' }, { email: 'wrong' }, { startDate: '2026-06-31' }, { type: 'intern' }]) {
+      await req(form, 'POST', { ...request, details: { ...details, ...invalid } }, 422)
+    }
+    await req(form, 'POST', { ...request, profilePhoto: Buffer.from('invalid photo').toString('base64') }, 422)
+    const before = (await req(base)).out.total
+    const [first, second] = await Promise.all([req(form, 'POST', request, 201), req(form, 'POST', request, 201)])
+    assert.deepEqual(first.out, second.out)
+    assert.match(first.out.code, /^ME-[A-F0-9]{24}$/)
+    assert.ok(!('endDate' in first.out.details))
+    assert.equal((await req(base)).out.total, before + 1)
+    const id = first.out.code.slice(3).toLowerCase()
+    const path = records('Person', id)
+    const publicRow = (await req(path)).out
+    assert.equal(publicRow.displayName, 'บุคลากร ทดสอบ')
+    assert.equal(publicRow.profileAvatarUrl, first.out.photoUrl)
+    assert.ok(!('personnelDetails' in publicRow) && !('profilePhoto' in publicRow) && !('email' in publicRow))
+    const photo = await fetch(server.url + first.out.photoUrl, { headers: { cookie: cookie! } })
+    assert.equal(photo.status, 200)
+    assert.equal(photo.headers.get('Content-Type'), 'image/webp')
+    assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format, 'webp')
+    const intern = { ...details, type: 'intern', school: 'สถานศึกษาทดสอบ', major: 'ออกแบบ', studentCode: 'ST-1', endDate: '2026-06-30' }
+    await req(path + '?personnel=1', 'PATCH', { details: { ...intern, endDate: '2026-05-31' } }, 422)
+    const changed = (await req(path + '?personnel=1', 'PATCH', { details: intern, profilePhoto: null })).out
+    assert.equal(changed.code, first.out.code)
+    assert.equal(changed.details.school, intern.school)
+    assert.equal(changed.photoUrl, null)
+    await req(first.out.photoUrl, 'GET', undefined, 404)
+    cookie = (await req('/api/session', 'POST', { role: 'viewer' })).cookie
+    await req(base + '?personnel=options', 'GET', undefined, 403)
+    await req(path + '?personnel=1', 'GET', undefined, 403)
+    await req(form, 'POST', request, 403)
+    assert.equal((await req(path)).out.displayName, publicRow.displayName)
+    cookie = (await req('/api/session', 'POST', { role: 'admin' })).cookie
+    await req(path, 'DELETE', undefined, 204)
+  })
+
   await t.test('CompanyProfile | use the website key, prevent a second record, and preserve the existing profile', async () => {
     assert.equal(ids.CompanyProfile, 'company')
     assert.equal(catalog.find(model => model.name === 'CompanyProfile')?.canDelete, false)

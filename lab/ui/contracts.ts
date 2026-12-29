@@ -65,6 +65,7 @@ export type CatalogEntry = {
   canDelete: boolean
   canPublish?: boolean
   canApprove?: boolean
+  personnelForm?: boolean
 }
 
 export type RecordData = Record<string, unknown>

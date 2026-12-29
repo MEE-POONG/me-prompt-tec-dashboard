@@ -8,6 +8,7 @@ import {
   FiEdit2, FiEye, FiFileText, FiGlobe, FiHome, FiLogOut, FiMenu,
   FiPlus, FiRotateCcw, FiSave, FiSearch, FiSettings, FiTrash2, FiUploadCloud, FiUsers, FiX, FiZap,
 } from 'react-icons/fi'
+import { LuBriefcaseBusiness, LuGraduationCap, LuImage, LuImageUp, LuSave, LuUserRound, LuUserRoundPlus, LuX } from 'react-icons/lu'
 
 const components = {
   add: FiPlus, arrow: FiArrowRight, building: FiBriefcase,
@@ -16,6 +17,8 @@ const components = {
   overview: FiHome, previous: FiChevronLeft, save: FiSave, search: FiSearch,
   settings: FiSettings, signout: FiLogOut, trash: FiTrash2, upload: FiUploadCloud,
   website: FiGlobe, accounts: FiUsers, ai: FiZap, report: FiTrendingUp, clock: FiClock, revoke: FiLogOut,
+  'personnel-user': LuUserRound, 'personnel-add': LuUserRoundPlus, 'personnel-work': LuBriefcaseBusiness, 'personnel-study': LuGraduationCap,
+  'personnel-upload': LuImageUp, 'personnel-image': LuImage, 'personnel-save': LuSave, 'personnel-cancel': LuX,
 }
 
 const icons = Object.fromEntries(Object.entries(components).map(([name, Component]) => [

@@ -264,6 +264,7 @@ dialog{border:1px solid var(--stroke);border-radius:var(--radius);color:var(--in
 dialog::backdrop{background:#070d20a6;backdrop-filter:blur(3px)}
 dialog header{display:flex;justify-content:space-between;gap:.8rem;padding:1.15rem;position:sticky;top:0;background:var(--surface);border-bottom:1px solid var(--stroke);z-index:1}
 dialog header p{font-size:.83rem;margin-bottom:.15rem}
+dialog header p:empty{display:none}
 .x{width:39px;height:39px;font-size:1.3rem;line-height:1;padding:0}
 .fields,.detail{padding:1rem 1.15rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem 1rem}
 .fields label,.field-label{display:grid;gap:.24rem;font-weight:650}
@@ -273,6 +274,47 @@ dialog header p{font-size:.83rem;margin-bottom:.15rem}
 .fields input,.fields select{width:100%;min-width:0}
 .fields input[type=checkbox]{width:auto}
 .fields small{font-weight:400;color:var(--muted)}
+.person-field{display:grid;gap:.24rem;min-width:0;align-self:start}
+.person-field>label{display:block}
+.person-field>small a{color:var(--blue);text-underline-offset:.16em}
+.person-profile{display:flex;align-items:center;gap:.6rem;min-width:0;line-height:1.4;text-align:start}
+.person-copy{display:grid;gap:.1rem;min-width:0;overflow-wrap:anywhere;white-space:normal}
+.person-copy strong{font-weight:650}
+.person-avatar{position:relative;display:grid;place-items:center;flex:none;width:32px;height:32px;overflow:hidden;border-radius:50%;background:var(--surface-tint);color:var(--blue);font-weight:700}
+.person-avatar::before{content:attr(data-initial)}
+.person-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
+.person-avatar img[data-loaded]{opacity:1}
+.person-preview{padding:.42rem .65rem;border:1px solid var(--stroke);border-radius:8px}
+.personnel-sections{display:grid;padding:.9rem 1.15rem 1rem;gap:.95rem;min-width:0}
+.personnel-section{display:grid;gap:.55rem;min-width:0}
+.personnel-section+.personnel-section,.personnel-internship-inner fieldset{padding-top:.85rem;border-top:1px solid var(--stroke)}
+.personnel-section h3{display:flex;align-items:center;gap:.48rem;margin:0;font-size:1rem;font-weight:700}
+.personnel-section h3 .icon{color:var(--blue);width:1.05rem;height:1.05rem;flex:none}
+.personnel-section .fields{padding:0;gap:.65rem .85rem}
+.personnel-organization{display:grid;gap:.45rem;min-width:0;align-self:start}
+.personnel-organization [hidden]{display:none}
+.personnel-editor input[readonly]{color:var(--muted);background-color:var(--paper)}
+.personnel-saved-photo{display:flex;align-items:center;gap:.55rem;color:var(--muted);font-size:.85rem}
+.personnel-saved-photo img{object-fit:cover;border-radius:50%;background:var(--surface-tint)}
+.personnel-internship{display:grid;grid-template-rows:0fr;opacity:0;margin-top:-.95rem;visibility:hidden}
+.personnel-internship[data-active]{grid-template-rows:1fr;opacity:1;margin-top:0;visibility:visible}
+.personnel-internship-inner{min-height:0;overflow:hidden}
+.personnel-internship-inner fieldset{margin:0;padding-inline:0;padding-bottom:.2rem;border-inline:0;border-bottom:0}
+@media (prefers-reduced-motion:no-preference){
+  :root[data-motion=full] .personnel-internship{transition:grid-template-rows 220ms var(--ease),opacity 170ms var(--ease),margin-top 220ms var(--ease),visibility 220ms}
+}
+@supports (appearance:base-select) and selector(::picker(select)){
+  .person-select,.person-select::picker(select){appearance:base-select}
+  .person-select{align-items:center;min-width:0;padding:.35rem .72rem}
+  .person-select>button{display:flex;align-items:center;min-width:0;flex:1;padding:0;border:0;background:none}
+  .person-select selectedcontent{min-width:0;flex:1;text-align:start}
+  .person-select::picker-icon{color:var(--muted)}
+  .person-select::picker(select){padding:.25rem;color:var(--ink);background:var(--surface);border:1px solid var(--control-stroke);border-radius:10px;box-shadow:0 10px 30px var(--shadow);max-height:min(22rem,50dvh);max-width:calc(100vw - 2rem);overflow:auto}
+  .person-select option{display:flex;align-items:center;gap:.4rem;padding:.45rem .55rem;border-radius:7px;min-height:42px;color:var(--ink)}
+  .person-select option:hover,.person-select option:focus-visible{background:var(--surface-tint)}
+  .person-select option:checked{background:var(--nav-active)}
+  .person-select option::checkmark{order:1;margin-inline-start:auto;color:var(--blue)}
+}
 .dialog-actions{position:sticky;bottom:0;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.58rem;padding:.88rem 1.15rem;background:var(--surface);border-top:1px solid var(--stroke)}
 .form-error{padding:0 1.15rem .65rem;color:var(--danger)}
 .form-error:empty{display:none}

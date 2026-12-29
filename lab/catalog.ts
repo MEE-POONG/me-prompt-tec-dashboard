@@ -45,7 +45,8 @@ const labels: Record<string, string> = {
   reviewedAt: 'วันที่ตรวจ', category: 'หมวด', author: 'ผู้เขียน', prompt: 'พรอมต์', result: 'ผลลัพธ์', resultUrl: 'URL ผลลัพธ์',
   imageAlt: 'คำอธิบายภาพ', image: 'ข้อมูลภาพ', donation: 'ข้อมูลสนับสนุน (JSON)', reviewNote: 'บันทึกการพิจารณา',
 }
-const managed = new Set(['updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'tokenHash', 'passwordHash', 'root', 'statusChangedAt', 'resourceImage'])
+const privateFields = new Set(['passwordHash', 'tokenHash', 'personnelDetails', 'profilePhoto'])
+const managed = new Set([...privateFields, 'updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'root', 'statusChangedAt', 'resourceImage', 'profilePhotoUpdatedAt'])
 const enumValues: Partial<Record<string, string[]>> = {
   ApplicationStatus: ['received', 'reviewing', 'accepted', 'closed'],
   ServiceIcon: ['web', 'systems', 'integration', 'support'],
@@ -96,7 +97,7 @@ export function createCatalog(models: readonly DMMF.Model[], source: string) {
       name, label, group, description, title, columns, fields, collection: model.dbName, identifier: id.name,
       objectId: !!fields.find(field => field.id)?.objectId,
       unique: model.uniqueFields, safeSelect: Object.fromEntries(model.fields
-        .filter(field => field.kind !== 'object' && !['passwordHash', 'tokenHash'].includes(field.name))
+        .filter(field => field.kind !== 'object' && !privateFields.has(field.name))
         .map(field => [field.name, true])),
     }
   })

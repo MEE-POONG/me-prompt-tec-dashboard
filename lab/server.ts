@@ -4,12 +4,14 @@ import { readFile } from 'node:fs/promises'
 import { createCatalog, type Model } from './catalog.ts'
 import { createAccountAuth, type AuthOptions } from './auth.ts'
 import { manage } from './management.ts'
+import { getPersonnel, organizationOptions, personnelCode, profilePhotoPath, savePersonnel } from './personnel.ts'
 import { changesRestrictedField, permissionCheck, permissionResources, recordPermission } from './permissions.ts'
 import { analytics, reportFile } from './reports.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
 import { companyLogoOrigin, companyLogoUrl, rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
 import { fileLimitLabel, maxFileBytes, maxRecordCodeLength, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
+import { PersonnelValidationError } from './ui/personnel-contracts.ts'
 
 const assets: Record<string, [file: string, mime: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -107,6 +109,11 @@ function responseRow(model: Model, row: RecordData) {
   const data = { ...row }
   const uploaded = resourceImage(data.resourceImage)
   delete data.resourceImage
+  if (model.name === 'Person') {
+    data.personnelCode = personnelCode(String(row.id))
+    if (row.profilePhotoUpdatedAt) data.profileAvatarUrl = profilePhotoPath(String(row.id))
+    delete data.profilePhotoUpdatedAt
+  }
   if (model.name === 'AdminSession') {
     delete data.tokenHash
     data.id = String(row.tokenHash).slice('fixture:'.length)
@@ -349,6 +356,7 @@ export async function startApp(database: Database, {
         models: visible.map(model => ({
           ...model, safeSelect: undefined, canCreate: can(model.name, 'create'), canEdit: can(model.name, 'update'),
           canDelete: can(model.name, 'delete'), canPublish: can(model.name, 'publish'), canApprove: can(model.name, 'approve'),
+          ...(model.name === 'Person' && { personnelForm: true }),
         })),
       })
       if (url.pathname === '/api/manage/reports' && method === 'GET' && auth && account) {
@@ -398,8 +406,36 @@ export async function startApp(database: Database, {
       catch { throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง') }
       if (id && (model.objectId && !/^[a-f0-9]{24}$/i.test(id) || /[/\\\u0000-\u001f]/.test(id) || model.name === 'AdminSession' && !/^[a-f0-9-]{36}$/.test(id))) throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง')
       const fileKey = match[3]
+      if (model.name === 'Person' && !fileKey) {
+        const personnel = url.searchParams.get('personnel')
+        if (personnel === 'options' && method === 'GET' && !id) {
+          if (!can('Person', 'create') && !can('Person', 'update')) throw new HttpError(403, 'บทบาทนี้ไม่มีสิทธิ์จัดการบุคลากร')
+          return send(200, await organizationOptions(store('Person'), store('AdminRole')))
+        }
+        if (personnel === '1') {
+          if (!can('Person', 'view')) throw new HttpError(403, 'บทบาทนี้ไม่มีสิทธิ์จัดการบุคลากร')
+          if (method === 'GET' && id) {
+            if (!can('Person', 'update')) throw new HttpError(403, 'บทบาทนี้ไม่มีสิทธิ์ดูข้อมูลส่วนบุคคล')
+            return send(200, await getPersonnel(store('Person'), id.toLowerCase()))
+          }
+          if (method === 'POST' && !id || method === 'PATCH' && id) {
+            const input = await bodyOf(req, fileBodyLimit)
+            const row = await serialize(() => savePersonnel({ db: client, people: db => store('Person', db),
+              actor: account?.email ?? role, id: id?.toLowerCase(), input }))
+            return send(method === 'POST' ? 201 : 200, row)
+          }
+          throw new HttpError(405, 'วิธีเรียกใช้ข้อมูลบุคลากรไม่รองรับ')
+        }
+      }
       if (fileKey) {
         if (method !== 'GET') throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
+        if (model.name === 'Person' && fileKey === 'profilePhoto' && id) {
+          const person = await store('Person').findUnique({ where: idWhere(model, id), select: { profilePhoto: true } })
+          const image = person?.profilePhoto
+          if (!(image instanceof Uint8Array)) throw new HttpError(404, 'ไม่พบรูปโปรไฟล์')
+          res.writeHead(200, { 'Content-Type': 'image/webp', 'Content-Length': image.byteLength })
+          return res.end(image)
+        }
         if (!id || !model.fields.some(field => field.name === fileKey && field.type === 'Bytes')) throw new HttpError(404, 'ไม่พบรูปภาพ')
         const record = await store(model.name).findUnique({ where: idWhere(model, id), select: { [fileKey]: true, resourceImage: true } })
         const uploaded = resourceImage(record?.resourceImage)
@@ -452,6 +488,7 @@ export async function startApp(database: Database, {
       return send(200, { rows: rows.map(row => responseRow(model, row)), total, page, size, searchable: searchFields.length > 0 })
     } catch (error) {
       if (res.headersSent) return res.end()
+      if (error instanceof PersonnelValidationError) return send(422, { error: error.message, field: error.field })
       if (error instanceof Error && 'status' in error && typeof error.status === 'number') return send(error.status, { error: error.message })
       const code = error instanceof Error && 'code' in error ? error.code : undefined
       if (code === 'P2002') return send(409, { error: 'รหัสหรือคู่ความสัมพันธ์ซ้ำกับรายการเดิม' })

@@ -50,7 +50,7 @@
 .file-picker-input:disabled + .file-picker-target { @apply cursor-wait opacity-65; }
 
 .file-picker-visual {
-  @apply grid size-[3.45rem] place-items-center overflow-hidden rounded-[9px];
+  @apply relative grid size-[3.45rem] place-items-center overflow-hidden rounded-[9px];
   background: var(--surface-tint);
   color: var(--blue);
 }
@@ -63,7 +63,8 @@
   border-color: var(--stroke);
 }
 
-.file-picker-visual canvas { @apply block size-full object-contain; }
+.file-picker-visual canvas { @apply absolute inset-0 block size-full object-contain; }
+.personnel-editor .file-picker[data-image-preview] .file-picker-visual { @apply size-[6rem]; }
 .file-picker-copy { @apply grid min-w-0 gap-[.12rem]; overflow-wrap: anywhere; }
 .file-picker-copy strong { @apply font-bold; }
 .file-picker-copy small { @apply text-[.84rem]; }
@@ -102,6 +103,7 @@
   .fields .file-picker-target { @apply grid-cols-[auto_minmax(0,1fr)] gap-x-[.64rem] gap-y-[.45rem] p-[.65rem]; }
   .file-picker-visual { @apply row-span-2 size-[2.85rem]; }
   .file-picker[data-image-preview] .file-picker-visual { @apply w-[3.6rem]; }
+  .personnel-editor .file-picker[data-image-preview] .file-picker-visual { @apply size-[4.5rem]; }
   .file-picker-action { @apply col-start-2; }
   .file-picker-remove { @apply me-2; }
 }

@@ -57,6 +57,9 @@ model Person {
   biography    String                  @default("")
   photoUrl     String?
   photoAlt     String                  @default("")
+  personnelDetails Json?
+  profilePhoto Bytes?
+  profilePhotoUpdatedAt DateTime?
   isStaff      Boolean                 @default(false)
   displayOrder Int                     @default(0)
   publishedAt  DateTime?
