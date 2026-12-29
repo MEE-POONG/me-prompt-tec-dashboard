@@ -1,5 +1,6 @@
 import { element, messageOf } from './dom.js'
 import { googleNotices, googleRequestPath, type AccountRequest, type Api, type GoogleNotice, type Role, type Session } from './contracts.js'
+import { MELogoAnimation } from './me-logo-animation.js'
 
 const minimumAccountPasswordLength = 8
 const googleMark = '<span class="google-mark" aria-hidden="true">G</span>'
@@ -16,12 +17,14 @@ const emailField = (autocomplete: string) => '<label class="account-field"><span
 const submit = (text: string) => '<button class="primary account-submit" type="submit">' + text + '</button>'
 const feedback = '<p class="account-error" role="alert"></p>'
 const roleText = { admin: 'ผู้ดูแลสูงสุด', editor: 'เจ้าหน้าที่เนื้อหา', viewer: 'ผู้ตรวจอ่าน' }
+let loginIntroPlayed = false
 
 export const roleName = (role: Role | null) => role ? roleText[role] : ''
 
 export function showAccountLoading(main: HTMLElement) {
-  main.innerHTML = '<section class="account-loading" aria-busy="true"><p role="status">กำลังตรวจสอบสถานะบัญชี</p>' +
-    '<span class="skeleton" aria-hidden="true"></span><span class="skeleton" aria-hidden="true"></span><span class="skeleton" aria-hidden="true"></span></section>'
+  main.innerHTML = '<section class="account-loading" aria-busy="true">' +
+    '<svg class="account-loading-mark" viewBox="0 0 251 116" aria-hidden="true"><use href="#me-mark" width="251" height="116"/></svg>' +
+    '<p role="status">กำลังตรวจสอบสถานะบัญชี</p></section>'
 }
 
 type AccountView = {
@@ -67,10 +70,14 @@ export function renderAccount(main: HTMLElement, { session, mode, esc, api, read
           : '<button class="google-button" disabled>' + googleMark + ' เข้าสู่ระบบด้วย Google</button><p class="field-help google-help">Google ยังไม่ได้เปิดสำหรับเครื่องทดสอบนี้</p>') +
         '<p class="account-alt">ยังไม่มีสิทธิ์ <a href="#request">ส่งคำขอเข้าระบบ</a></p>'
   main.innerHTML = '<section class="access-layout"><div class="access-cover">' +
-    '<div class="access-brand"><span aria-hidden="true">M</span><strong>ME PROMPT TEC</strong></div>' +
-    '<div class="access-orbit" aria-hidden="true"></div><div class="access-copy"><p lang="en">Workspace</p>' +
+    '<div class="access-brand" lang="en"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 251 116"><use href="#me-mark" width="251" height="116"/></svg></span>' +
+    '<span class="brand-copy"><strong>ME PROMPT TECNOLOGY</strong><small>Digital Control Center</small></span></div>' +
+    '<div class="me-logo-stage"></div><div class="access-copy"><p lang="en">Digital<br>Control Center</p>' +
     '<p>พื้นที่จัดการข้อมูลของทีม</p></div><p class="access-foot"><i aria-hidden="true"></i> สภาพแวดล้อมทดสอบ</p></div>' +
     '<div class="access-body"><article class="access-form">' + form + '</article></div></section>'
+  const playIntro = !setup && !request && !loginIntroPlayed
+  loginIntroPlayed ||= playIntro
+  MELogoAnimation(element('.me-logo-stage', main), { playIntro })
   const outlet = element('.access-form', main)
   if (sent) {
     element('a', outlet).focus()

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ME PROMPT TEC · หลังบ้าน</title>
+  <title>ME PROMPT TECNOLOGY · Digital Control Center</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/file-picker.css">
 </head>
@@ -22,14 +22,45 @@
     <symbol id="icon-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="icon-signout" viewBox="0 0 24 24"><path d="M10 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m4 4 5 5-5 5m5-5H8"/></symbol>
+    <symbol id="icon-appearance" viewBox="0 0 24 24"><path d="M12 3 2.5 12l9.5 9 9.5-9L12 3Zm0 0-4 9 4 9 4-9-4-9ZM3 12h18"/></symbol>
+    <symbol id="icon-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-3 7-3 9h18c0-2-3-3-3-9m-8 12a2 2 0 0 0 4 0"/></symbol>
+    <defs>
+      <linearGradient id="me-ice-fill" gradientUnits="userSpaceOnUse" x1="73" y1="76" x2="103" y2="132"><stop stop-color="#79cbf5"/><stop offset="1" stop-color="#47a9e0"/></linearGradient>
+      <linearGradient id="me-violet-fill" gradientUnits="userSpaceOnUse" x1="210" y1="33" x2="184" y2="135"><stop stop-color="#d630da"/><stop offset=".44" stop-color="#9c31d7"/><stop offset="1" stop-color="#7824c8"/></linearGradient>
+      <linearGradient id="me-top-fill" gradientUnits="userSpaceOnUse" x1="208" y1="55" x2="262" y2="38"><stop stop-color="#c32a9f"/><stop offset=".32" stop-color="#ed448d"/><stop offset=".72" stop-color="#f15e22"/><stop offset="1" stop-color="#f27300"/></linearGradient>
+      <linearGradient id="me-mid-fill" gradientUnits="userSpaceOnUse" x1="201" y1="88" x2="246" y2="79"><stop stop-color="#ad258e"/><stop offset=".51" stop-color="#e33b65"/><stop offset="1" stop-color="#f46c08"/></linearGradient>
+      <linearGradient id="me-base-fill" gradientUnits="userSpaceOnUse" x1="181" y1="129" x2="257" y2="123"><stop stop-color="#82229f"/><stop offset=".48" stop-color="#de3679"/><stop offset=".83" stop-color="#f16122"/><stop offset="1" stop-color="#f27500"/></linearGradient>
+      <path id="me-silhouette" d="M20.5 135.1 89.3 30.8 112.9 98.4 158.2 30.2 177.3 135.1H153L143.3 90.1 104 140.2 80.9 93.2 54.7 135.1ZM179.2 135.1 197.1 32.9H265L249 60H215.7L211.6 73.7H246.7L234.4 92.9H215.2L209.6 110.6H259L244.2 135.1Z"/>
+      <path id="me-cyan" d="M20.5 135.1 65.6 66.8 81 93.3 54.7 135.1Z" fill="#49c0f7"/>
+      <path id="me-ice" d="M65.4 67.2 89.3 30.8 98.1 125.3 80.8 93.2Z" fill="url(#me-ice-fill)"/>
+      <path id="me-blue" d="M89.3 30.8 112.9 98.4 158.2 30.2 164 60.9 98 125.3Z" fill="#3085ba"/>
+      <path id="me-deep" d="M97.8 124.8 163.9 60.4 177.3 135.1H153L143.3 90.1 104 140.2Z" fill="#205589"/>
+      <path id="me-violet" d="M179.2 135.1 197.1 32.9H228L204 57.8 211.6 73.7 205 92.9 209.6 110.6Z" fill="url(#me-violet-fill)"/>
+      <g id="me-top">
+        <path d="M204 57.8 215.7 60 211.6 73.9H202.5Z" fill="#921e74"/>
+        <path d="M227.7 32.9H265L249 60H204Z" fill="url(#me-top-fill)"/>
+      </g>
+      <g id="me-mid">
+        <path d="M205.5 91.9H215.6L209.6 110.9H199.8Z" fill="#97206e"/>
+        <path d="M211.1 73.7H246.7L234.4 92.9H205Z" fill="url(#me-mid-fill)"/>
+      </g>
+      <path id="me-base" d="M179.2 135.1 209.4 110.6H259L244.2 135.1Z" fill="url(#me-base-fill)"/>
+      <symbol id="me-mark" viewBox="17 27 251 116">
+        <use href="#me-silhouette" fill="#245487"/>
+        <use href="#me-cyan"/><use href="#me-ice"/><use href="#me-blue"/><use href="#me-deep"/>
+        <use href="#me-violet"/><use href="#me-top"/><use href="#me-mid"/><use href="#me-base"/>
+      </symbol>
+    </defs>
   </svg>
   <a class="skip" href="#main">ข้ามไปเนื้อหา</a>
   <div class="layout">
     <aside id="sidebar">
       <div class="sidebar-head">
         <a class="brand" href="#overview">
-          <span class="brand-mark" aria-hidden="true">M</span>
-          <span class="brand-copy"><strong>ME PROMPT TEC</strong><small>หลังบ้าน</small></span>
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 251 116"><use href="#me-mark" width="251" height="116"/></svg></span>
+          <span class="brand-copy" lang="en"><strong>ME PROMPT TECNOLOGY</strong><small>Digital Control Center</small></span>
         </a>
         <button id="close-menu" class="icon-button" type="button" aria-label="ปิดเมนู" autofocus>
           <svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg>
@@ -49,19 +80,55 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg>
         </button>
         <nav class="location" aria-label="ตำแหน่งหน้าปัจจุบัน">
-          <a href="#overview" class="location-home" aria-label="ภาพรวม"><svg class="icon" aria-hidden="true"><use href="#icon-overview"/></svg></a>
+          <a href="#overview" class="location-home" aria-label="ภาพรวม">
+            <svg class="icon" aria-hidden="true"><use href="#icon-overview"/></svg>
+            <svg class="location-mark" viewBox="0 0 251 116" aria-hidden="true"><use href="#me-mark" width="251" height="116"/></svg>
+          </a>
           <svg class="icon location-divider" aria-hidden="true"><use href="#icon-chevron"/></svg>
           <span id="location-group" hidden></span>
           <svg class="icon location-divider" id="location-divider" aria-hidden="true" hidden><use href="#icon-chevron"/></svg>
           <span id="location-page" aria-current="page"></span>
         </nav>
         <div class="top-actions">
-          <span class="environment"><i aria-hidden="true"></i> <span data-environment>สภาพแวดล้อมทดสอบ</span></span>
+          <button class="toolbar-search" id="toolbar-search" type="button" aria-label="ค้นหารายการในหน้านี้" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
+            <span>ค้นหารายการ</span>
+          </button>
+          <details class="appearance" id="appearance">
+            <summary aria-label="ปรับการแสดงผล">
+              <svg class="icon" aria-hidden="true"><use href="#icon-theme"/></svg>
+              <span id="theme-name" lang="en">Midnight</span>
+            </summary>
+            <div class="appearance-popover">
+              <label for="theme-select">ธีม</label>
+              <select id="theme-select" lang="en">
+                <option value="crystal">Crystal Light</option>
+                <option value="midnight" selected>Midnight</option>
+                <option value="aurora">Aurora</option>
+                <option value="sunset">Sunset</option>
+              </select>
+              <label for="motion-select">การเคลื่อนไหว</label>
+              <select id="motion-select" lang="en">
+                <option value="full">Full Motion</option>
+                <option value="reduced">Reduced Motion</option>
+                <option value="off">Motion Off</option>
+              </select>
+              <small id="system-motion" hidden>ใช้การตั้งค่าลดการเคลื่อนไหวของอุปกรณ์</small>
+            </div>
+          </details>
+          <details id="notice-menu" class="notice-menu">
+            <summary aria-label="การแจ้งเตือน">
+              <svg class="icon" aria-hidden="true"><use href="#icon-bell"/></svg>
+              <span class="notice-dot" aria-hidden="true" hidden></span>
+            </summary>
+            <div class="notice-popover">
+              <strong>การแจ้งเตือน</strong>
+              <p id="notice-latest">ยังไม่มีการแจ้งเตือน</p>
+            </div>
+          </details>
           <details id="account-menu" class="account-menu">
             <summary id="account-toggle" aria-label="เมนูบัญชี">
               <span id="account-initial" class="account-avatar" aria-hidden="true"></span>
-              <span class="account-summary"><strong id="signed-in-name"></strong><small id="signed-in-role"></small></span>
-              <svg class="icon account-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
             </summary>
             <div class="account-popover">
               <div class="account-identity"><strong id="account-name"></strong><span id="account-email"></span><small id="account-role"></small></div>

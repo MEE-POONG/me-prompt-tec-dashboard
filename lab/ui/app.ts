@@ -1,6 +1,8 @@
 import { renderAccount, renderRequests, roleName, showAccountLoading } from './account-ui.js'
+import { installAppearance } from './appearance.js'
 import { actionButton, element as $, filePicker, icon, installActionTooltips, installFilePickers, messageOf } from './dom.js'
 import { fileLimitLabel, googleNotices, maxFileBytes, type CatalogEntry, type CatalogField, type RecordData, type RecordPage, type Role, type Session } from './contracts.js'
+import { deactivateMELogoAnimation, MELogoAnimation } from './me-logo-animation.js'
 
 const main = $('#main')
 const nav = $('#nav')
@@ -10,6 +12,13 @@ const dialog = $<HTMLDialogElement>('#dialog')
 const drawer = $<HTMLDialogElement>('#navigation-drawer')
 const mobile = window.matchMedia('(max-width: 820px)')
 const accountMenu = $<HTMLDetailsElement>('#account-menu')
+const appearance = installAppearance(main, dialog)
+const noticeMenu = $<HTMLDetailsElement>('#notice-menu')
+const noticeDot = $('.notice-dot', noticeMenu)
+const latestNotice = $('#notice-latest')
+const emptyNotice = latestNotice.textContent
+const toolbarSearch = $<HTMLButtonElement>('#toolbar-search')
+const toolbarMenus = [appearance, noticeMenu, accountMenu]
 const signout = $<HTMLButtonElement>('#signout')
 const menu = $<HTMLButtonElement>('#menu')
 const encode = (value: string) => encodeURIComponent(value)
@@ -38,6 +47,7 @@ const authQuery = new URLSearchParams(location.search).get('auth')
 let authNotice = Object.values(googleNotices).find(notice => notice === authQuery)
 if (authNotice) history.replaceState(null, '', location.pathname + location.hash)
 let viewVersion = 0
+let overviewIntroPending = true
 let dialogVersion = 0
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -52,6 +62,8 @@ async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Pr
 function notify(message: string) {
   clearTimeout(noticeTimer)
   $('#notice').textContent = message
+  latestNotice.textContent = message
+  noticeDot.hidden = noticeMenu.open
   noticeTimer = setTimeout(() => { $('#notice').textContent = '' }, 3500)
 }
 
@@ -111,9 +123,7 @@ function updateAccount() {
   const label = role ? roleName(role) : ''
   const name = [account?.firstName, account?.lastName].filter(Boolean).join(' ')
   $('#account-initial').textContent = Array.from(name)[0]?.toUpperCase() ?? 'M'
-  $('#signed-in-name').textContent = name || label
-  $('#signed-in-role').textContent = name ? label : ''
-  $('#account-name').textContent = name
+  $('#account-name').textContent = name || label
   $('#account-email').textContent = account?.email ?? ''
   $('#account-role').textContent = label
 }
@@ -135,7 +145,7 @@ const pageTitle = (title: string, explanation: string, actions = '') =>
   '<header class="page-head"><div><h1>' + esc(title) + '</h1><p>' + esc(explanation) + '</p></div>' + actions + '</header>'
 
 function renderWebsiteSettings(settings: ReturnType<typeof availableSettings>) {
-  main.innerHTML = pageTitle(settingsLabel, 'จัดการข้อมูลและการแสดงผลของเว็บไซต์ ME PROMPT TEC') +
+  main.innerHTML = pageTitle(settingsLabel, 'จัดการข้อมูลและการแสดงผลของเว็บไซต์ ME PROMPT TECNOLOGY') +
     '<section class="panel settings-list" aria-label="หมวดตั้งค่าเว็บไซต์">' + settings.map(setting =>
       '<a class="settings-link" href="#' + setting.name + '"><span class="settings-icon">' + icon(setting.icon) + '</span>' +
       '<div class="settings-copy"><h2>' + setting.title + '</h2><p>' + setting.description + '</p></div>' +
@@ -144,26 +154,36 @@ function renderWebsiteSettings(settings: ReturnType<typeof availableSettings>) {
 
 async function renderOverview(isCurrent: () => boolean) {
   const options = [
-    ['projects', 'Project', 'ผลงานที่เผยแพร่', 'นับรายการที่ถึงวันเผยแพร่แล้ว'],
-    ['applications', 'InternshipApplication', 'ใบสมัครใหม่', 'นับสถานะได้รับแล้ว'],
-    ['software', 'AiExpressSoftware', 'ซอฟต์แวร์กำลังตรวจ', 'นับสถานะกำลังตรวจ'],
-    ['prompts', 'AiExpressPrompt', 'พรอมต์รอพิจารณา', 'นับสถานะรอพิจารณา'],
+    ['projects', 'Project', 'ผลงานที่เผยแพร่', 'นับรายการที่ถึงวันเผยแพร่แล้ว', 'website'],
+    ['applications', 'InternshipApplication', 'ใบสมัครใหม่', 'นับสถานะได้รับแล้ว', 'internship'],
+    ['software', 'AiExpressSoftware', 'ซอฟต์แวร์กำลังตรวจ', 'นับสถานะกำลังตรวจ', 'ai'],
+    ['prompts', 'AiExpressPrompt', 'พรอมต์รอพิจารณา', 'นับสถานะรอพิจารณา', 'appearance'],
   ].filter(([, target]) => catalog.some(model => model.name === target))
   const shortcuts = ['Project', 'WebsiteContent', 'InternshipApplication', 'AiExpressSoftware', 'AdminMember']
     .map(name => catalog.find(model => model.name === name)).filter(model => model !== undefined)
-  main.innerHTML = '<section class="hero"><h1>พื้นที่จัดการข้อมูล</h1><p>ดูสถานะงานและจัดการข้อมูลเว็บไซต์ ใบสมัคร และคลัง AI Express</p></section>' +
-    '<div id="metrics" class="metrics" aria-label="ตัวชี้วัดภาพรวม" aria-busy="true">' + options.map(([, , name, help]) =>
-      '<article class="metric"><span>' + name + '</span><strong class="skeleton" aria-hidden="true"></strong><small>' + help + '</small></article>').join('') + '</div>' +
+  const metricContent = (name: string, help: string, symbol: string, count?: number | null) =>
+    '<div class="metric-head"><span>' + name + '</span><span class="metric-icon">' + icon(symbol) + '</span></div>' +
+    (count == null ? '<strong class="skeleton" aria-hidden="true"></strong>' : '<strong>' + count + '</strong>') + '<small>' + help + '</small>'
+  main.innerHTML = '<header class="page-head overview-head"><div><h1 lang="en">Company overview<span>.</span></h1>' +
+    '<p>ดูสถานะงานและจัดการข้อมูลเว็บไซต์ ใบสมัคร และคลัง AI Express</p></div></header>' +
+    '<section class="hero"><div class="hero-copy"><p lang="en">ME PROMPT TECNOLOGY <span>/ Digital Control Center</span></p>' +
+    '<h2>พื้นที่จัดการข้อมูล</h2></div><div class="me-logo-stage"></div></section>' +
+    (options.length ? '<h2 class="metrics-title">ตัวชี้วัดภาพรวม</h2>' : '') +
+    '<div id="metrics" class="metrics" aria-label="ตัวชี้วัดภาพรวม" aria-busy="true">' + options.map(([, , name, help, symbol]) =>
+      '<article class="metric">' + metricContent(name, help, symbol) + '</article>').join('') + '</div>' +
     '<section class="panel"><div class="panel-head"><h2>เปิดงานที่ดูแล</h2>' + (role === 'admin' && session.dataSource !== 'website' ? '<button id="examples">เพิ่มข้อมูลตัวอย่าง</button>' : '') +
-    '</div><div class="shortcuts">' + shortcuts.map(model => '<a class="shortcut" href="#' + model.name + '"><span>' + esc(model.label) + ' ↗</span><small>' +
-      esc(model.description) + '</small></a>').join('') + '</div></section>'
+    '</div><div class="shortcuts">' + shortcuts.map(model => '<a class="shortcut" href="#' + model.name + '">' +
+      '<span class="shortcut-icon">' + icon(groupIcons[model.group] ?? 'website') + '</span><div><strong>' + esc(model.label) + '</strong><small>' +
+      esc(model.description) + '</small></div>' + icon('arrow') + '</a>').join('') + '</div></section>'
+  MELogoAnimation($('.me-logo-stage', main), { playIntro: overviewIntroPending })
+  overviewIntroPending = false
   const refresh = async () => {
     const outlet = $('#metrics')
     try {
       const metrics = await api<Record<string, number | null>>('/api/overview')
       if (!isCurrent()) return
-      outlet.innerHTML = options.filter(([key]) => metrics[key] != null).map(([key, target, name, help]) =>
-        '<a class="metric" href="#' + target + '"><span>' + name + '</span><strong>' + metrics[key] + '</strong><small>' + help + '</small></a>').join('')
+      outlet.innerHTML = options.filter(([key]) => metrics[key] != null).map(([key, target, name, help, symbol]) =>
+        '<a class="metric" href="#' + target + '">' + metricContent(name, help, symbol, metrics[key]) + '</a>').join('')
     } catch (error) { if (isCurrent()) noticeError(outlet, error, refresh) }
     finally { if (isCurrent()) outlet.setAttribute('aria-busy', 'false') }
   }
@@ -545,9 +565,11 @@ async function render() {
   const active = location.hash.slice(1) || 'overview'
   const notice = authNotice
   authNotice = undefined
+  deactivateMELogoAnimation()
   if (dialog.open) dialog.close()
   drawer.close()
-  accountMenu.open = false
+  for (const disclosure of toolbarMenus) disclosure.open = false
+  toolbarSearch.hidden = true
   main.setAttribute('aria-busy', 'true')
   document.body.classList.toggle('account-mode', !role)
   try {
@@ -579,11 +601,21 @@ async function render() {
       updateLocation(active, 'หน้านี้ใช้ไม่ได้', '')
       main.innerHTML = pageTitle('หน้านี้ใช้ไม่ได้', 'บัญชีของคุณไม่สามารถเปิดหน้านี้')
     }
-  } finally { if (isCurrent()) main.setAttribute('aria-busy', 'false') }
+  } finally {
+    if (isCurrent()) {
+      main.setAttribute('aria-busy', 'false')
+      toolbarSearch.hidden = !main.querySelector('input[type=search]')
+    }
+  }
 }
 
 async function applySession(next: Session) {
   const nextCatalog = next.role ? (await api<{ models: CatalogEntry[] }>('/api/catalog')).models : []
+  if (next.role && !role) overviewIntroPending = true
+  clearTimeout(noticeTimer)
+  $('#notice').textContent = ''
+  latestNotice.textContent = emptyNotice
+  noticeDot.hidden = true
   session = next
   role = next.role
   catalog = nextCatalog
@@ -602,6 +634,7 @@ async function applySession(next: Session) {
   }
   await render()
   if (next.onboarding || next.role) main.focus({ preventScroll: true })
+  window.scrollTo(0, 0)
 }
 
 async function init() {
@@ -651,18 +684,25 @@ sidebar.addEventListener('click', event => {
 mobile.addEventListener('change', placeSidebar)
 placeSidebar()
 
+toolbarSearch.onclick = () => main.querySelector<HTMLInputElement>('input[type=search]')?.focus()
+noticeMenu.addEventListener('toggle', () => { if (noticeMenu.open) noticeDot.hidden = true })
 document.addEventListener('click', event => {
-  if (event.target instanceof Node && !accountMenu.contains(event.target)) accountMenu.open = false
+  if (!(event.target instanceof Node)) return
+  for (const disclosure of toolbarMenus) {
+    if (!disclosure.contains(event.target)) disclosure.open = false
+  }
 })
-accountMenu.addEventListener('focusout', event => {
-  if (event.relatedTarget instanceof Node && !accountMenu.contains(event.relatedTarget)) accountMenu.open = false
-})
-accountMenu.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || !accountMenu.open) return
-  event.preventDefault()
-  accountMenu.open = false
-  $('#account-toggle').focus()
-})
+for (const disclosure of toolbarMenus) {
+  disclosure.addEventListener('focusout', event => {
+    if (event.relatedTarget instanceof Node && !disclosure.contains(event.relatedTarget)) disclosure.open = false
+  })
+  disclosure.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !disclosure.open) return
+    event.preventDefault()
+    disclosure.open = false
+    disclosure.querySelector('summary')?.focus()
+  })
+}
 $('.skip').onclick = event => {
   event.preventDefault()
   main.focus()

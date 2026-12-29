@@ -10,10 +10,7 @@ import { fileLimitLabel, maxFileBytes, type CatalogField, type RecordData, type 
 
 const assets: Record<string, [file: string, mime: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
-  '/account-ui.js': ['../../dist/ui/account-ui.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['../../dist/ui/app.js', 'text/javascript; charset=utf-8'],
-  '/contracts.js': ['../../dist/ui/contracts.js', 'text/javascript; charset=utf-8'],
-  '/dom.js': ['../../dist/ui/dom.js', 'text/javascript; charset=utf-8'],
   '/file-picker.css': ['../../dist/ui/file-picker.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 }

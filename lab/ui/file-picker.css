@@ -9,13 +9,13 @@
 .file-picker {
   @apply relative flex min-w-0 items-center rounded-[12px] border border-dashed;
   border-color: var(--control-stroke);
-  background: linear-gradient(110deg, #f3f8ff, var(--surface));
+  background: linear-gradient(110deg, var(--paper), var(--surface));
 }
 
 .file-picker[data-selected] {
   @apply border-solid;
   border-color: var(--stroke);
-  background: #f8fbff;
+  background: var(--paper);
 }
 
 .file-picker:hover, .file-picker.is-dragging {
@@ -43,7 +43,7 @@
 }
 
 .file-picker-input:focus-visible + .file-picker-target {
-  outline: 3px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -3px;
 }
 

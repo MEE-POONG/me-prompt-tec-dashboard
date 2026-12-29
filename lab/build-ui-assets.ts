@@ -1,4 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
@@ -19,7 +21,18 @@ const components = {
 const icons = Object.fromEntries(Object.entries(components).map(([name, Component]) => [
   name, renderToStaticMarkup(createElement(Component, { className: 'icon', 'aria-hidden': true, focusable: false })),
 ]))
-// Keep the browser's existing ES module entry points and ship only the SVG markup.
-const dom = new URL('../dist/ui/dom.js', import.meta.url)
-const compiled = await readFile(dom, 'utf8')
-await writeFile(dom, 'const reactIcons = ' + JSON.stringify(icons) + '\n' + compiled)
+const { outputFiles: [app] } = await build({
+  absWorkingDir: fileURLToPath(new URL('../', import.meta.url)),
+  entryPoints: ['lab/ui/app.ts'],
+  bundle: true,
+  format: 'esm',
+  target: 'es2023',
+  minify: true,
+  write: false,
+  banner: { js: 'const reactIcons = ' + JSON.stringify(icons) + ';' },
+})
+const output = new URL('../dist/ui/', import.meta.url)
+await mkdir(output, { recursive: true })
+const pending = new URL('app.next.js', output)
+await writeFile(pending, app.contents)
+await rename(pending, new URL('app.js', output))

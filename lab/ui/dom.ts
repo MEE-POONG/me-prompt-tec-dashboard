@@ -10,7 +10,7 @@ export function messageOf(error: unknown) {
   return error instanceof Error ? error.message : 'ทำรายการไม่สำเร็จ'
 }
 
-// The build emits these React Icons into dom.js before the browser loads it.
+// The UI build adds the generated SVG icons to the application bundle.
 declare const reactIcons: Record<string, string>
 export const icon = (name: string) => reactIcons[name] || reactIcons.settings
 
