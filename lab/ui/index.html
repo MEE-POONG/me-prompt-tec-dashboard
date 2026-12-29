@@ -6,6 +6,7 @@
   <title>ME PROMPT TECNOLOGY · Digital Control Center</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/file-picker.css">
+  <script type="module" src="/app.js" blocking="render"></script>
 </head>
 <body class="account-mode">
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -102,11 +103,13 @@
             <div class="appearance-popover">
               <label for="theme-select">ธีม</label>
               <select id="theme-select" lang="en">
+                <option value="system">System</option>
                 <option value="crystal">Crystal Light</option>
                 <option value="midnight" selected>Midnight</option>
                 <option value="aurora">Aurora</option>
                 <option value="sunset">Sunset</option>
               </select>
+              <button id="theme-toggle" type="button">ใช้ธีมสว่าง</button>
               <label for="motion-select">การเคลื่อนไหว</label>
               <select id="motion-select" lang="en">
                 <option value="full">Full Motion</option>
@@ -146,7 +149,6 @@
     <header><div><p id="dialog-meta"></p><h2 id="dialog-title"></h2></div><button class="x" type="button" aria-label="ปิด">×</button></header>
     <div id="dialog-body"></div>
   </dialog>
-  <script type="module" src="/app.js"></script>
 </body>
 </html>
 

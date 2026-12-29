@@ -50,6 +50,12 @@ async function ensureSharedAccountIndexes(client: DatabaseClient) {
       { key: { expiresAt: 1 }, name: 'rebuild_backoffice_sessions_expiresAt_idx' },
     ],
   })
+  await client.$runCommandRaw({
+    createIndexes: 'rebuild_backoffice_audit', indexes: [
+      { key: { occurredAt: 1 }, name: 'rebuild_backoffice_audit_occurredAt_idx' },
+      { key: { target: 1, occurredAt: 1 }, name: 'rebuild_backoffice_audit_target_occurredAt_idx' },
+    ],
+  })
 }
 
 export async function startDatabase({ persistent = false, connectionUrl, sharedAccounts = false, websiteUrl, aiExpressUrl }: DatabaseOptions = {}) {

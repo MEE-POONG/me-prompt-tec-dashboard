@@ -33,7 +33,11 @@ export function MELogoAnimation(stage: HTMLElement, { playIntro = false } = {}) 
   deactivateMELogoAnimation()
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
   const lite = (memory !== undefined && memory <= 4) || navigator.hardwareConcurrency <= 4 || !finePointer.matches
-  const fullMotion = () => !systemMotion.matches && document.documentElement.dataset.motion === 'full'
+  const fullMotion = () => {
+    const data = document.documentElement.dataset
+    return !systemMotion.matches && data.motion === 'full' && data.logoMotion !== 'false' &&
+      (!stage.closest('.hero') || data.dashboardMotion !== 'false')
+  }
   const intro = playIntro && fullMotion() && !document.hidden
   stage.classList.toggle('is-lite', lite)
   stage.classList.add(intro ? 'is-intro' : 'is-living')
@@ -77,7 +81,7 @@ export function MELogoAnimation(stage: HTMLElement, { playIntro = false } = {}) 
   })
   inView.observe(stage)
   const preferences = new MutationObserver(syncMotion)
-  preferences.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] })
+  preferences.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion', 'data-logo-motion', 'data-dashboard-motion'] })
   document.addEventListener('visibilitychange', syncMotion)
 
   function parallax(event: PointerEvent) {

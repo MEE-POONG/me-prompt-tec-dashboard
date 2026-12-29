@@ -14,9 +14,43 @@ model BackofficeAccount {
   approvalMail       String   @default("none")
   mailLease          String   @default("")
   mailClaimedAt      DateTime?
+  lastLoginAt        DateTime?
+  permissionProfile  String?
+  notificationsSeenAt DateTime?
 
   @@index([status, requestedAt])
   @@map("rebuild_backoffice_accounts")
+}
+
+model BackofficePermissionProfile {
+  id        String @id @map("_id")
+  name      String
+  baseRole  String
+  grants    Json
+  revision  Int    @default(0)
+
+  @@map("rebuild_backoffice_permission_profiles")
+}
+
+model BackofficePreference {
+  id        String @id @map("_id")
+  values    Json
+  revision  Int    @default(0)
+
+  @@map("rebuild_backoffice_preferences")
+}
+
+model BackofficeAudit {
+  id          String   @id @map("_id")
+  actor       String
+  target      String
+  action      String
+  occurredAt  DateTime @default(now())
+  detail      String   @default("")
+
+  @@index([occurredAt])
+  @@index([target, occurredAt])
+  @@map("rebuild_backoffice_audit")
 }
 
 /// เซสชันที่เพิกถอนได้ เก็บเฉพาะค่าแฮชของรหัสเซสชันและสิทธิ์ตามรุ่นของบัญชี

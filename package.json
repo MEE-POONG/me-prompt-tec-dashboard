@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "fflate": "^0.8.4",
     "google-auth-library": "^10.9.1",
     "mongodb-memory-server-core": "^11.4.0",
     "nodemailer": "^8.0.11",

@@ -3,6 +3,9 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { createCatalog, type Model } from './catalog.ts'
 import { createAccountAuth, type AuthOptions } from './auth.ts'
+import { manage } from './management.ts'
+import { changesRestrictedField, permissionCheck, permissionResources, recordPermission } from './permissions.ts'
+import { analytics, reportFile } from './reports.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
 import { rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
@@ -14,7 +17,6 @@ const assets: Record<string, [file: string, mime: string]> = {
   '/file-picker.css': ['../../dist/ui/file-picker.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 }
-const categories = ['เว็บไซต์', 'ฝึกงาน', 'AI Express']
 const dbNames = (name: string) => name[0].toLowerCase() + name.slice(1)
 const isObject = (value: unknown): value is RecordData => value !== null && typeof value === 'object' && !Array.isArray(value)
 const defaultBodyLimit = 3_050_000
@@ -129,14 +131,6 @@ async function bodyOf(req: IncomingMessage, limit = defaultBodyLimit): Promise<R
   catch { throw new HttpError(400, 'อ่าน JSON ไม่ได้') }
 }
 
-function allows(role: Role, model: Model, method?: string) {
-  if (model.name === 'CompanyProfile' && method === 'DELETE') return false
-  if (role === 'admin') return true
-  if (role === 'editor') return categories.includes(model.group) && method !== 'DELETE'
-  return role === 'viewer' && method === 'GET' &&
-    (model.group === 'เว็บไซต์' || model.group === 'AI Express' && model.name !== 'AiExpressPrompt' && model.name !== 'AiExpressSoftware')
-}
-
 const sessionFixtureWhere = { tokenHash: { startsWith: 'fixture:' } }
 const selectFor = (model: Model) => model.name === 'AdminSession' ? { ...model.safeSelect, tokenHash: true } : model.safeSelect
 const idKey = (model: Model) => model.name === 'AdminSession' ? 'tokenHash' : model.identifier
@@ -154,6 +148,7 @@ export async function startApp(database: Database, {
     ...authOptions, dataSource: websiteMode ? 'website' : 'test', accountSource: sharedAccounts ? 'shared' : 'local',
   })
   const catalog = createCatalog(database.models, database.source).filter(model => fixtureRoles || model.group !== 'ผู้ใช้และสิทธิ์')
+  const resources = permissionResources(catalog)
   const byName = new Map(catalog.map(model => [model.name, model]))
   const login = new Map<string, { role: Role; expires: number }>()
   const fixtures: Record<string, RecordData> = {
@@ -325,16 +320,37 @@ export async function startApp(database: Database, {
         return send(200, { role: next })
       }
       if (fixtureRoles && url.pathname === '/api/session' && method === 'GET') return send(200, { role })
+      const account = auth ? await auth.current(req) : null
       if (auth) {
-        const account = await auth.current(req)
         if (account?.onboardingRequired) throw new HttpError(403, 'กรุณาตั้งค่าบัญชีครั้งแรกก่อน')
         role = account?.role ?? null
       }
       if (!role) throw new HttpError(401, 'กรุณาเข้าสู่ระบบก่อน')
-      const visible = catalog.filter(model => allows(role, model, 'GET'))
-      if (url.pathname === '/api/catalog' && method === 'GET') return send(200, { models: visible.map(model => ({
-        ...model, safeSelect: undefined, canCreate: allows(role, model, 'POST'), canEdit: allows(role, model, 'PATCH'), canDelete: allows(role, model, 'DELETE'),
-      })) })
+      const profileId = role === 'admin' ? null : account?.permissionProfile
+      const profile = profileId ? await authClient.backofficePermissionProfile.findUnique({ where: { id: profileId } }) : null
+      const can = permissionCheck(resources, role, profileId, profile)
+      const visible = catalog.filter(model => can(model.name, 'view'))
+      const admin = !!auth && account?.email === auth.owner && role === 'admin'
+      if (url.pathname === '/api/catalog' && method === 'GET') return send(200, {
+        management: auth ? { reports: can('Reports', 'view'), users: admin, settings: can('Settings', 'view') } : undefined,
+        models: visible.map(model => ({
+          ...model, safeSelect: undefined, canCreate: can(model.name, 'create'), canEdit: can(model.name, 'update'),
+          canDelete: can(model.name, 'delete'), canPublish: can(model.name, 'publish'), canApprove: can(model.name, 'approve'),
+        })),
+      })
+      if (url.pathname === '/api/manage/reports' && method === 'GET' && auth && account) {
+        const format = url.searchParams.get('format')
+        if (!can('Reports', 'view') || format && !can('Reports', 'export')) throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์เข้าถึงรายงาน')
+        if (format && !['csv', 'xlsx', 'print'].includes(format)) throw new HttpError(422, 'รูปแบบรายงานไม่ถูกต้อง')
+        const report = await analytics(url, authClient, can, store, admin)
+        if (format !== 'csv' && format !== 'xlsx') return send(200, report)
+        const { bytes, type } = reportFile(report, format)
+        res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': 'attachment; filename="me-report.' + format + '"' })
+        return res.end(bytes)
+      }
+      if (url.pathname.startsWith('/api/manage/') && auth && account) return send(200, await manage({
+        auth, actor: account, method, db: authClient, url, origin, body: () => bodyOf(req, 64 * 1024), can, resources,
+      }))
       if (url.pathname === '/api/overview' && method === 'GET') {
         const count = (name: string, where: RecordData) => visible.some(model => model.name === name) ? store(name).count({ where }) : null
         const [projects, applications, software, prompts] = await Promise.all([
@@ -361,7 +377,9 @@ export async function startApp(database: Database, {
       const match = url.pathname.match(/^\/api\/records\/([A-Za-z]+)(?:\/([^/]+)(?:\/files\/([A-Za-z][A-Za-z0-9]*))?)?$/)
       const model = match && byName.get(match[1])
       if (!match || !model) throw new HttpError(404, 'ไม่พบเส้นทาง')
-      if (!allows(role, model, method)) throw new HttpError(403, 'บทบาทนี้ไม่มีสิทธิ์ทำรายการ')
+      const permission = recordPermission(method)
+      if (!permission) throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
+      if (!can(model.name, permission)) throw new HttpError(403, 'บทบาทนี้ไม่มีสิทธิ์ทำรายการ')
       let id
       try { id = match[2] && decodeURIComponent(match[2]) }
       catch { throw new HttpError(422, 'รหัสรายการไม่ถูกต้อง') }
@@ -381,7 +399,15 @@ export async function startApp(database: Database, {
       }
       if (method === 'POST' && !id || method === 'PATCH' && id) {
         const limit = model.fields.some(field => field.type === 'Bytes') ? fileBodyLimit : defaultBodyLimit
-        return send(method === 'POST' ? 201 : 200, await mutate(model, method, id || undefined, await bodyOf(req, limit)))
+        let data = await bodyOf(req, limit)
+        if (profileId && changesRestrictedField(model.name, data, can)) throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์เผยแพร่หรืออนุมัติรายการ')
+        if (profileId && data && model.fields.some(field => field.relation && data?.[field.name] != null && !can(field.relation, 'view'))) {
+          throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์ใช้ข้อมูลที่เชื่อมโยง')
+        }
+        if (profileId && method === 'POST' && model.name === 'AiExpressPrompt' && data && !can(model.name, 'approve')) {
+          data = { ...data, status: 'pending', reviewNote: '' }
+        }
+        return send(method === 'POST' ? 201 : 200, await mutate(model, method, id || undefined, data))
       }
       if (method === 'DELETE' && id) return send(204, await mutate(model, method, id))
       if (method !== 'GET') throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')

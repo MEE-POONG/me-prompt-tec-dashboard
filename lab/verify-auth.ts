@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { unzipSync, strFromU8 } from 'fflate'
+import { defaultGeneral } from './ui/management-contracts.ts'
 import { test } from 'node:test'
 import { startDatabase } from './database.ts'
 import { startApp } from './server.ts'
@@ -397,5 +399,108 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     await admin.call('/api/account/requests', 'POST', input)
     assert.notEqual(deliveries.get(expiredApplicant), prior)
     assert.equal((await pending.call('/api/account/login', 'POST', { email: expiredApplicant, password: deliveries.get(expiredApplicant) })).onboarding, true)
+  })
+
+  await t.test('management restricts account controls and enforces custom permission profiles on direct requests', async () => {
+    const staff = 'managed@example.test'
+    await pending.call('/api/manage/users', 'GET', undefined, 403)
+    await client().call('/api/manage/users', 'GET', undefined, 401)
+    await googleMember.call('/api/manage/users', 'GET', undefined, 403)
+    await admin.call('/api/manage/users', 'POST', { email: staff, firstName: 'Manage', lastName: 'Test' })
+    await admin.call('/api/manage/users', 'POST', { email: staff }, 409)
+    const invited = await admin.call('/api/manage/users?q=managed&status=pending')
+    assert.equal(invited.rows.length, 1)
+    assert.equal(invited.rows[0].email, staff)
+    for (const secret of ['passwordHash', 'googleSub', 'mailLease']) assert.ok(!Object.hasOwn(invited.rows[0], secret))
+    await admin.call('/api/account/requests', 'POST', { email: staff, role: 'editor' })
+    const member = client()
+    await member.call('/api/account/login', 'POST', { email: staff, password: deliveries.get(staff) })
+    await onboard(member)
+    assert.equal((await member.call('/api/catalog')).management.users, false)
+    const forbidden = { name: 'Invalid', baseRole: 'viewer', grants: [{ resource: 'Project', actions: ['view', 'delete'] }] }
+    await admin.call('/api/manage/profiles', 'POST', forbidden, 422)
+    const profile = await admin.call('/api/manage/profiles', 'POST', {
+      name: 'Project writer', baseRole: 'editor', grants: [
+        { resource: 'Project', actions: ['view', 'create'] },
+        { resource: 'Reports', actions: ['view'] },
+      ],
+    })
+    const user = (await admin.call('/api/manage/users?q=managed')).rows[0]
+    assert.ok(user.lastLoginAt)
+    const input = { email: staff, revision: user.revision, role: 'editor', status: 'approved', permissionProfile: profile.id }
+    await admin.call('/api/manage/users', 'PATCH', { ...input, role: 'admin' }, 422)
+    await admin.call('/api/manage/users', 'PATCH', { ...input, email: owner }, 403)
+    await admin.call('/api/manage/users', 'PATCH', input)
+    await admin.call('/api/manage/users', 'PATCH', input, 409)
+    await member.call('/api/catalog', 'GET', undefined, 401)
+    await member.call('/api/account/login', 'POST', { email: staff, password })
+    const catalog = await member.call('/api/catalog')
+    assert.deepEqual(catalog.models.map((model: RecordData) => model.name), ['Project'])
+    await member.call('/api/records/Person', 'GET', undefined, 403)
+    await member.call('/api/records/Project', 'POST', { title: 'Blocked publication', slug: 'blocked-publication', publishedAt: '2025-01-10T00:00:00.000Z' }, 403)
+    await member.call('/api/records/Project', 'POST', { title: 'Allowed draft', slug: 'allowed-draft' }, 201)
+    const restricted = await member.call('/api/manage/reports?start=2025-01-09&end=2025-01-10&period=day')
+    assert.deepEqual(restricted.series.map((row: RecordData) => row.id), ['Project'])
+    await member.call('/api/manage/reports?format=csv', 'GET', undefined, 403)
+    await member.call('/api/manage/security', 'GET', undefined, 403)
+    await admin.call('/api/manage/profiles', 'PATCH', {
+      ...profile, grants: [...profile.grants, { resource: 'Settings', actions: ['view', 'update'] }],
+    })
+    const notices = await member.call('/api/manage/notices')
+    assert.ok(notices.rows.some((row: RecordData) => row.action === 'accountUpdate' && row.unread === true))
+    await member.call('/api/manage/notices', 'POST', { seen: notices.rows[0].occurredAt })
+    assert.ok((await member.call('/api/manage/notices')).rows.every((row: RecordData) => row.unread === false))
+    await member.call('/api/manage/security')
+    await admin.call('/api/manage/reset', 'POST', { email: owner }, 404)
+    await admin.call('/api/manage/reset', 'POST', { email: staff })
+    await member.call('/api/catalog', 'GET', undefined, 401)
+    await member.call('/api/account/login', 'POST', { email: staff, password }, 401)
+    const reset = await member.call('/api/account/login', 'POST', { email: staff, password: deliveries.get(staff) })
+    assert.equal(reset.onboarding, true)
+    await onboard(member)
+    await admin.call('/api/manage/sessions', 'POST', { email: staff })
+    await member.call('/api/catalog', 'GET', undefined, 401)
+    const logs = await admin.call('/api/manage/audit?target=' + encodeURIComponent(staff))
+    assert.ok(logs.rows.some((row: RecordData) => row.action === 'accountUpdate'))
+    assert.ok(logs.rows.some((row: RecordData) => row.action === 'reset'))
+    assert.ok(logs.rows.some((row: RecordData) => row.action === 'sessionRevoke'))
+  })
+
+  await t.test('management settings persist and live reports compare, filter and export real records', async () => {
+    const before = await admin.call('/api/manage/preferences')
+    assert.equal(before.revision, 0)
+    const saved = await admin.call('/api/manage/preferences', 'PATCH', {
+      revision: 0, values: { theme: 'aurora', motion: 'reduced', density: 'compact', timeZone: 'Asia/Bangkok' },
+    })
+    assert.equal(saved.values.theme, 'aurora')
+    assert.equal((await admin.call('/api/manage/preferences')).values.timeZone, 'Asia/Bangkok')
+    await admin.call('/api/manage/preferences', 'PATCH', { revision: 0, values: {} }, 409)
+    await admin.call('/api/manage/preferences', 'PATCH', { revision: 1, values: { timeZone: 'invalid' } }, 422)
+    await admin.call('/api/manage/general', 'PATCH', { revision: 0, values: { ...defaultGeneral, social: [{ label: 'ME', href: 'https://example.test/team' }] } })
+    assert.equal((await admin.call('/api/manage/general')).values.social[0].label, 'ME')
+    await admin.call('/api/manage/general', 'PATCH', { revision: 1, values: { ...defaultGeneral, social: [{ label: 'Invalid', href: 'javascript:alert(1)' }] } }, 422)
+    const security = await admin.call('/api/manage/security')
+    assert.ok(security.sessions.every((row: RecordData) => Object.keys(row).join() === 'expiresAt'))
+    for (const [slug, date] of [['report-now', '2025-01-10'], ['report-before', '2025-01-08']]) {
+      await admin.call('/api/records/Project', 'POST', { slug, title: slug, publishedAt: date + 'T12:00:00.000Z' }, 201)
+    }
+    const range = '/api/manage/reports?start=2025-01-09&end=2025-01-10&period=day'
+    const report = await admin.call(range)
+    const projects = report.series.find((row: RecordData) => row.id === 'Project')
+    assert.deepEqual(projects.buckets, [0, 1])
+    assert.equal(projects.total, 1)
+    assert.equal(projects.previous, 1)
+    assert.ok(report.unavailable.includes('การเข้าชมเว็บไซต์'))
+    await admin.call(range + '&format=print')
+    await admin.call('/api/manage/reports?start=2025-02-30&end=2025-03-01', 'GET', undefined, 422)
+    const headers = { Cookie: 'meptAccount=' + admin.jar.get('meptAccount') }
+    const csv = await fetch(server.url + range + '&format=csv', { headers })
+    assert.equal(csv.status, 200)
+    assert.match(await csv.text(), /"1","1","0","1"/)
+    const xlsx = await fetch(server.url + range + '&format=xlsx', { headers })
+    assert.equal(xlsx.status, 200)
+    const workbook = unzipSync(new Uint8Array(await xlsx.arrayBuffer()))
+    assert.match(strFromU8(workbook['xl/workbook.xml']), /ME Reports/)
+    assert.match(strFromU8(workbook['xl/worksheets/sheet1.xml']), /2025-01-10/)
   })
 })

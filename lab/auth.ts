@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { BackofficeAccount, DatabaseClient } from './database-types.ts'
+import { audit } from './audit.ts'
 import { googleNotices, googleRequestPath, type GoogleNotice, type RecordData, type Session } from './ui/contracts.ts'
 
 export const googleCallbackPath = '/api/auth/google/callback'
@@ -148,10 +149,16 @@ export async function createAccountAuth(client: DatabaseClient, options: AuthOpt
       lastCleanup = now
     }
     await client.$transaction(async db => {
+      const current = await db.backofficeAccount.updateMany({
+        where: { email: account.email, status: 'approved', revision: account.revision },
+        data: { lastLoginAt: new Date(now) },
+      })
+      if (!current.count) throw invalid(403)
       if (oldToken) await db.backofficeAccessSession.deleteMany({ where: { digest: hash(oldToken) } })
       await db.backofficeAccessSession.create({
         data: { digest: hash(raw), email: account.email, accountRevision: account.revision, expiresAt: dateAfter(lifetime) },
       })
+      await audit(db, account.email, 'login', account.email)
     })
     sendCookie(res, sessionCookie, raw, lifetime)
   }
@@ -191,18 +198,18 @@ export async function createAccountAuth(client: DatabaseClient, options: AuthOpt
     accountSource: options.accountSource,
   })
 
-  async function approve(email: string, role: unknown, origin: string) {
+  async function approve(email: string, role: unknown, origin: string, reset = false) {
     if (!validEmail(email) || email === owner) throw failure(404, 'ไม่พบคำขอ')
     if (role !== 'viewer' && role !== 'editor') throw failure(422, 'กรุณาเลือกสิทธิ์')
     const record = await accounts.findUnique({ where: { email } })
     if (!record) throw failure(404, 'ไม่พบคำขอ')
     const expired = record.status === 'approved' && record.onboardingRequired && (!record.temporaryUntil || record.temporaryUntil <= new Date())
-    if (record.status !== 'pending' && !expired) throw failure(409, 'คำขอนี้ได้รับการจัดการแล้ว')
+    if (reset ? record.status !== 'approved' : record.status !== 'pending' && !expired) throw failure(409, 'สถานะบัญชีไม่รองรับการดำเนินการนี้')
     if (!mail?.canSend(email)) throw failure(503, 'ยังไม่ได้เปิดการส่งอีเมลให้ผู้รับทดสอบรายนี้')
     const lease = randomUUID()
     const claimed = await accounts.updateMany({
       where: {
-        email, status: record.status, revision: record.revision, onboardingRequired: true,
+        email, status: record.status, revision: record.revision, onboardingRequired: record.onboardingRequired,
         OR: [{ mailLease: '' }, { mailClaimedAt: { lte: dateAfter(-mailLeaseAge) } }],
       },
       data: { mailLease: lease, mailClaimedAt: new Date(), approvalMail: 'sending' },
@@ -212,14 +219,18 @@ export async function createAccountAuth(client: DatabaseClient, options: AuthOpt
       const temporary = randomBytes(24).toString('base64url')
       const encrypted = await limitedHash(() => passwordHash(temporary))
       await mail.send({ email, password: temporary, origin })
-      const updated = await accounts.updateMany({
-        where: { email, mailLease: lease, revision: record.revision, onboardingRequired: true },
-        data: {
-          status: 'approved', role: expired ? record.role : role, passwordHash: encrypted,
-          temporaryUntil: dateAfter(tempAge), approvalMail: 'sent', mailLease: '', mailClaimedAt: null, revision: { increment: 1 },
-        },
+      await client.$transaction(async db => {
+        const updated = await db.backofficeAccount.updateMany({
+          where: { email, mailLease: lease, revision: record.revision, onboardingRequired: record.onboardingRequired },
+          data: {
+            status: 'approved', role: expired || reset ? record.role : role, passwordHash: encrypted, onboardingRequired: true,
+            temporaryUntil: dateAfter(tempAge), approvalMail: 'sent', mailLease: '', mailClaimedAt: null, revision: { increment: 1 },
+          },
+        })
+        if (!updated.count) throw failure(409, 'คำขอถูกเปลี่ยนแล้ว กรุณาเปิดรายการอีกครั้ง')
+        await db.backofficeAccessSession.deleteMany({ where: { email } })
+        await audit(db, owner, reset ? 'reset' : 'approve', email)
       })
-      if (!updated.count) throw failure(409, 'คำขอถูกเปลี่ยนแล้ว กรุณาเปิดรายการอีกครั้ง')
     } catch (error) {
       await accounts.updateMany({
         where: { email, mailLease: lease },
@@ -372,6 +383,13 @@ export async function createAccountAuth(client: DatabaseClient, options: AuthOpt
     }
     return false
   }
-  return { current, handle }
+  return {
+    current, handle, owner, mailAllowed: (email: string) => !!mail?.canSend(email),
+    resetPassword: (email: string, origin: string) => {
+      throttle('reset:' + email, 5)
+      return approve(email, 'viewer', origin, true)
+    },
+    securityPolicy: { passwordMin: minimumAccountPasswordLength, passwordMax: maximumPasswordLength, sessionHours: maxAge / HOUR, temporaryHours: tempAge / HOUR, mailConfigured: !!mail, googleConfigured: !!google },
+  }
 }
 

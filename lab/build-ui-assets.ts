@@ -4,7 +4,7 @@ import { build } from 'esbuild'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  FiArrowRight, FiBriefcase, FiChevronLeft, FiChevronRight, FiDatabase,
+  FiArrowRight, FiBriefcase, FiChevronLeft, FiChevronRight, FiDatabase, FiBarChart2,
   FiEdit2, FiEye, FiFileText, FiGlobe, FiHome, FiLogOut, FiMenu,
   FiPlus, FiRotateCcw, FiSave, FiSearch, FiSettings, FiTrash2, FiUploadCloud, FiUsers, FiX, FiZap,
 } from 'react-icons/fi'
@@ -15,7 +15,7 @@ const components = {
   edit: FiEdit2, eye: FiEye, file: FiFileText, internship: FiBriefcase, menu: FiMenu,
   overview: FiHome, previous: FiChevronLeft, save: FiSave, search: FiSearch,
   settings: FiSettings, signout: FiLogOut, trash: FiTrash2, upload: FiUploadCloud,
-  website: FiGlobe, accounts: FiUsers, ai: FiZap,
+  website: FiGlobe, accounts: FiUsers, ai: FiZap, report: FiBarChart2,
 }
 
 const icons = Object.fromEntries(Object.entries(components).map(([name, Component]) => [

@@ -16,12 +16,19 @@ export type BackofficeAccount = {
   approvalMail: string
   mailLease: string
   mailClaimedAt: Date | null
+  lastLoginAt: Date | null
+  permissionProfile: string | null
+  notificationsSeenAt: Date | null
 }
 
+export type StoredProfile = { id: string; name: string; baseRole: string; grants: unknown; revision: number }
+type StoredPreference = { id: string; values: unknown; revision: number }
+type StoredAudit = { id: string; actor: string; target: string; action: string; occurredAt: Date; detail: string }
 type AccessSession = { digest: string; email: string; accountRevision: number; expiresAt: Date }
 type Query = { where?: RecordData; select?: RecordData; orderBy?: RecordData | RecordData[]; skip?: number; take?: number }
 
 export type Collection<Row> = {
+  aggregateRaw(query: { pipeline: RecordData[] }): Promise<unknown>
   findUnique(query: Query): Promise<Row | null>
   findFirst(query: Query): Promise<Row | null>
   findMany(query: Query): Promise<Row[]>
@@ -37,6 +44,9 @@ export type Collection<Row> = {
 export type DatabaseTransaction = {
   backofficeAccount: Collection<BackofficeAccount>
   backofficeAccessSession: Collection<AccessSession>
+  backofficePermissionProfile: Collection<StoredProfile>
+  backofficePreference: Collection<StoredPreference>
+  backofficeAudit: Collection<StoredAudit>
 }
 
 export type DatabaseClient = DatabaseTransaction & {
