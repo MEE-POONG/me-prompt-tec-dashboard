@@ -1,4 +1,4 @@
-import { element, messageOf } from './dom.js'
+import { element, messageOf, reportFormError, type Notify } from './dom.js'
 import { accountPasswordMax, accountPasswordMin, googleNotices, googleRequestPath, type AccountRequest, type Api, type GoogleNotice, type Role, type Session } from './contracts.js'
 import { MELogoAnimation } from './me-logo-animation.js'
 
@@ -146,7 +146,7 @@ type RequestView = {
   esc: (value: unknown) => string
   showDialog: (title: string, meta: string) => void
   dialog: HTMLDialogElement
-  notify: (message: string) => void
+  notify: Notify
   noticeError: (container: HTMLElement, error: unknown, retry?: () => void) => void
   skeleton: () => string
   isCurrent: () => boolean
@@ -189,10 +189,9 @@ export async function renderRequests(main: HTMLElement, { api, esc, showDialog, 
       try {
         await api('/api/account/requests', 'POST', { email: row.email, role: new FormData(form).get('role') || row.role })
         if (isOpen()) dialog.close()
-        notify('ส่งรหัสผ่านชั่วคราวแล้ว')
+        notify('ส่งรหัสผ่านชั่วคราวแล้ว', 'success')
       } catch (error) {
-        if (isOpen()) feedback.textContent = messageOf(error)
-        else notify(messageOf(error))
+        reportFormError(error, notify, isOpen() ? feedback : undefined)
       } finally {
         if (form.isConnected) close.disabled = false
         button.disabled = cancel.disabled = false
@@ -235,7 +234,7 @@ export async function renderRequests(main: HTMLElement, { api, esc, showDialog, 
     } catch (error) {
       if (isCurrent() && request === version) {
         count.textContent = 'โหลดคำขอไม่สำเร็จ'
-        if (loaded) notify(messageOf(error))
+        if (loaded) notify(messageOf(error), 'error')
         else noticeError(list, error, load)
       }
     } finally { if (isCurrent() && request === version) list.setAttribute('aria-busy', 'false') }

@@ -1,6 +1,6 @@
 import { roleName } from './account-ui.js'
 import type { Api, Role } from './contracts.js'
-import { actionButton, element, icon, messageOf } from './dom.js'
+import { actionButton, element, icon, messageOf, reportFormError, type Notify } from './dom.js'
 import {
   auditLabels, permissionLabels, type AuditEvent, type Grant, type ManagedUser,
   type Permission, type PermissionProfile, type PermissionResource, type ProfileRole,
@@ -16,7 +16,7 @@ export type ManagementDialog = {
   api: Api
   dialog: HTMLDialogElement
   showDialog: (title: string, meta: string) => number
-  notify: (message: string) => void
+  notify: Notify
 }
 const primary = (label: string) => '<button class="primary" type="submit">' + label + '</button>'
 const cancel = '<button type="button" data-cancel>ยกเลิก</button>'
@@ -49,7 +49,7 @@ export function formDialog(ui: ManagementDialog, title: string, meta: string, fi
     try {
       await save(new FormData(form))
       if (form.isConnected && ui.dialog.open) ui.dialog.close()
-    } catch (cause) { if (form.isConnected) feedback.textContent = messageOf(cause) }
+    } catch (cause) { reportFormError(cause, ui.notify, ui.dialog.open ? feedback : undefined) }
     finally {
       ui.dialog.removeEventListener('cancel', preventCancel)
       submitButton.textContent = label
@@ -159,7 +159,7 @@ function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
           profile.grants = grants
           profile.revision++
           pick.selectedOptions[0].textContent = profile.name
-          ui.notify('บันทึกชุดสิทธิ์แล้ว')
+          ui.notify('บันทึกชุดสิทธิ์แล้ว', 'success')
           draw()
         })
       }
@@ -177,7 +177,7 @@ function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
         const profile = await ui.api<PermissionProfile>('/api/manage/profiles', 'POST', { name: data.get('name'), baseRole, grants })
         rows.push(profile)
         pick.add(new Option(profile.name, profile.id, false, true))
-        ui.notify('สร้างชุดสิทธิ์แล้ว')
+        ui.notify('สร้างชุดสิทธิ์แล้ว', 'success')
         draw()
       })
     }
@@ -214,7 +214,7 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
         '<label>ชื่อ <input name="firstName" maxlength="80"></label><label>นามสกุล <input name="lastName" maxlength="80"></label>' +
         '<p class="full">อนุมัติและส่งรหัสผ่านชั่วคราวจากเมนูคำขอเข้าหลังบ้าน</p>', 'เพิ่มบัญชี', async data => {
         await ui.api('/api/manage/users', 'POST', Object.fromEntries(data))
-        ui.notify('เพิ่มบัญชีรออนุมัติแล้ว')
+        ui.notify('เพิ่มบัญชีรออนุมัติแล้ว', 'success')
         await load()
       })
     }
@@ -234,7 +234,7 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
               email: user.email, firstName: data.get('firstName'), lastName: data.get('lastName'), role: data.get('role'),
               status: data.get('status'), revision: user.revision, profileRevision: user.profileRevision, permissionProfile: data.get('profile') || null,
             })
-            ui.notify('บันทึกบัญชีแล้ว')
+            ui.notify('บันทึกบัญชีแล้ว', 'success')
             await load()
           })
         const role = element<HTMLSelectElement>('[name=role]', editForm)
@@ -245,7 +245,7 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
         }
         role.onchange = () => updateProfiles()
         updateProfiles(user.permissionProfile)
-      } catch (cause) { ui.notify(messageOf(cause)) }
+      } catch (cause) { ui.notify(messageOf(cause), 'error') }
     }
 
     function action(key: string, user: ManagedUser) {
@@ -265,7 +265,7 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
         '<p class="full">' + (reset ? 'ระบบจะส่งรหัสผ่านชั่วคราวทางอีเมลและปิดเซสชันเดิมของบัญชีนี้'
           : 'บัญชีนี้จะต้องเข้าสู่ระบบใหม่ทุกอุปกรณ์') + '</p>', 'ยืนยัน', async () => {
         await ui.api('/api/manage/' + (reset ? 'reset' : 'sessions'), 'POST', { email: user.email })
-        ui.notify(reset ? 'ส่งรหัสผ่านชั่วคราวแล้ว' : 'เพิกถอนเซสชันแล้ว')
+        ui.notify(reset ? 'ส่งรหัสผ่านชั่วคราวแล้ว' : 'เพิกถอนเซสชันแล้ว', 'success')
         await load()
       })
     }

@@ -10,6 +10,15 @@ export function messageOf(error: unknown) {
   return error instanceof Error ? error.message : 'ทำรายการไม่สำเร็จ'
 }
 
+export type NoticeKind = 'info' | 'success' | 'error'
+export type Notify = (message: string, kind?: NoticeKind, liveRegion?: HTMLElement) => void
+
+export function reportFormError(error: unknown, notify: Notify, feedback?: HTMLElement) {
+  const message = messageOf(error)
+  if (feedback) feedback.textContent = message
+  notify(message, 'error', feedback)
+}
+
 export async function fileBase64(file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer())
   let binary = ''

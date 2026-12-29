@@ -1,6 +1,6 @@
 import { renderAccount, renderRequests, roleName, showAccountLoading } from './account-ui.js'
 import { ThemeProvider } from './appearance.js'
-import { actionButton, element as $, fileBase64, filePicker, icon, installActionTooltips, installFilePickers, messageOf, showAccountAvatar } from './dom.js'
+import { actionButton, element as $, fileBase64, filePicker, icon, installActionTooltips, installFilePickers, messageOf, reportFormError, showAccountAvatar, type NoticeKind, type Notify } from './dom.js'
 import { fileLimitLabel, googleNotices, maxFileBytes, type CatalogEntry, type CatalogField, type RecordData, type RecordPage, type Role, type Session } from './contracts.js'
 import { deactivateMELogoAnimation, MELogoAnimation } from './me-logo-animation.js'
 import { managementLabels, permissionForField, type ManagementAccess, type Organization, type Preferences, type SavedPreferences } from './management-contracts.js'
@@ -18,6 +18,9 @@ const drawer = $<HTMLDialogElement>('#navigation-drawer')
 const mobile = window.matchMedia('(max-width: 820px)')
 const accountMenu = $<HTMLDetailsElement>('#account-menu')
 const display = ThemeProvider(main, dialog)
+const notice = $('#notice')
+const noticeStatus = $('#notice-status')
+const dialogNoticeStatus = $('#dialog-notice-status', dialog)
 const noticeMenu = $<HTMLDetailsElement>('#notice-menu')
 const noticeDot = $('.notice-dot', noticeMenu)
 const latestNotice = $('#notice-latest')
@@ -80,15 +83,33 @@ async function api<T = unknown>(url: string, method = 'GET', body?: unknown): Pr
   return result
 }
 
-function notify(message: string, category: 'system' | 'records' | 'accounts' = 'system') {
-  const preferences = display.preferences()
-  if (category === 'records' && !preferences.recordNotices || category === 'accounts' && !preferences.accountNotices) return
+function clearNotice() {
   clearTimeout(noticeTimer)
-  $('#notice').textContent = message
+  notice.hidePopover?.()
+  notice.textContent = ''
+  noticeStatus.textContent = ''
+  dialogNoticeStatus.textContent = ''
+}
+
+function notify(message: string, kind: NoticeKind = 'info', liveRegion?: HTMLElement, category: 'system' | 'records' | 'accounts' = 'system') {
+  const preferences = display.preferences()
+  const muted = category === 'records' && !preferences.recordNotices || category === 'accounts' && !preferences.accountNotices
+  if (muted && kind !== 'error') return
+  clearNotice()
+  notice.dataset.kind = kind
+  notice.textContent = message
+  notice.showPopover?.()
+  if (!liveRegion?.isConnected) {
+    const status = dialog.open ? dialogNoticeStatus : noticeStatus
+    status.textContent = message
+  }
   latestNotice.textContent = message
   noticeDot.hidden = noticeMenu.open
-  noticeTimer = setTimeout(() => { $('#notice').textContent = '' }, 3500)
+  noticeTimer = setTimeout(clearNotice, kind === 'error' ? 6000 : 3500)
 }
+
+const notifyRecords: Notify = (message, kind, liveRegion) => notify(message, kind, liveRegion, 'records')
+const notifyAccounts: Notify = (message, kind, liveRegion) => notify(message, kind, liveRegion, 'accounts')
 
 function savePreferences(patch: Partial<Preferences>, immediate = false) {
   const epoch = preferenceEpoch
@@ -272,8 +293,8 @@ async function renderOverview(isCurrent: () => boolean) {
   const examples = document.querySelector<HTMLButtonElement>('#examples')
   if (examples) examples.onclick = async () => {
     examples.disabled = true
-    try { await api('/api/examples', 'POST', {}); notify('เปิดใช้ข้อมูลตัวอย่างแล้ว'); await refresh() }
-    catch (error) { notify(messageOf(error)) }
+    try { await api('/api/examples', 'POST', {}); notify('เปิดใช้ข้อมูลตัวอย่างแล้ว', 'success'); await refresh() }
+    catch (error) { notify(messageOf(error), 'error') }
     finally { examples.disabled = false }
   }
   await refresh()
@@ -421,7 +442,7 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
     updatePositionHint()
     $('.form-error', form).textContent = ''
     focusFirstField()
-    notify('ล้างข้อมูลในแบบฟอร์มแล้ว', 'records')
+    notifyRecords('ล้างข้อมูลในแบบฟอร์มแล้ว')
   }
   focusFirstField()
 
@@ -473,11 +494,11 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, { outle
         const value = email.value.trim().toLowerCase() || null
         if (value !== (row?.accountEmail ?? null)) data.accountEmail = value
       }
-      if (editing && !Object.keys(data).length) { notify('ยังไม่มีข้อมูลที่เปลี่ยน', 'records'); return }
+      if (editing && !Object.keys(data).length) { notifyRecords('ยังไม่มีข้อมูลที่เปลี่ยน'); return }
       await api(pathFor(model.name, row && getId(model, row)), editing ? 'PATCH' : 'POST', data)
-      notify(editing ? 'บันทึกการแก้ไขแล้ว' : 'เพิ่มรายการแล้ว', 'records')
+      notifyRecords(editing ? 'บันทึกการแก้ไขแล้ว' : 'เพิ่มรายการแล้ว', 'success')
       if (active()) await saved()
-    } catch (error) { $('.form-error', form).textContent = messageOf(error) }
+    } catch (error) { reportFormError(error, notifyRecords, $('.form-error', form)) }
     finally {
       for (const button of controls) {
         if (button !== dismiss || form.isConnected || !dialog.open) button.disabled = false
@@ -509,11 +530,10 @@ function removeDialog(model: CatalogEntry, row: RecordData, refresh: () => Promi
     try {
       await api(pathFor(model.name, getId(model, row)), 'DELETE')
       if (isOpen()) dialog.close()
-      notify('ลบรายการแล้ว')
+      notifyRecords('ลบรายการแล้ว', 'success')
       await refresh()
     } catch (error) {
-      if (isOpen()) feedback.textContent = messageOf(error)
-      else notify(messageOf(error))
+      reportFormError(error, notifyRecords, isOpen() ? feedback : undefined)
     }
     finally { remove.disabled = false }
   }
@@ -549,10 +569,10 @@ function dutyDialog(model: CatalogEntry, row: RecordData, refresh: () => Promise
   const title = suspend ? 'ระงับหน้าที่' : 'คืนหน้าที่'
   const description = suspend ? 'รายชื่อจะถูกซ่อนจากส่วนทีมงานและบัญชีที่ผูกไว้จะถูกตัดสิทธิ์เข้าหลังบ้าน' :
     'บุคลากรจะกลับสู่สถานะปฏิบัติหน้าที่ บัญชีที่ผูกไว้สามารถเข้าสู่ระบบใหม่ตามสิทธิ์ของตำแหน่ง'
-  formDialog({ api, dialog, showDialog, notify }, title, String(row[model.title] ?? ''),
+  formDialog({ api, dialog, showDialog, notify: notifyRecords }, title, String(row[model.title] ?? ''),
     '<p class="full">' + description + '</p>', 'ยืนยัน' + title, async () => {
       await api('/api/manage/personnel-duty', 'PATCH', { id: getId(model, row), revision: row.dutyRevision ?? null, suspended: suspend })
-      notify(suspend ? 'ระงับหน้าที่แล้ว' : 'คืนหน้าที่แล้ว', 'records')
+      notifyRecords(suspend ? 'ระงับหน้าที่แล้ว' : 'คืนหน้าที่แล้ว', 'success')
       await refresh()
     })
 }
@@ -636,7 +656,7 @@ async function renderCompanyProfile(model: CatalogEntry, isCurrent: () => boolea
       display()
     } catch (error) {
       if (!active()) return
-      if (loaded) { display(); notify(messageOf(error)) }
+      if (loaded) { display(); notify(messageOf(error), 'error') }
       else noticeError(panel, error, refresh)
     } finally { if (active()) panel.setAttribute('aria-busy', 'false') }
   }
@@ -713,7 +733,7 @@ async function renderRecords(model: CatalogEntry, isCurrent: () => boolean) {
       }
     } catch (error) {
       if (isCurrent() && request === pending) {
-        if (populated) notify(messageOf(error))
+        if (populated) notify(messageOf(error), 'error')
         else noticeError(rows, error, refresh)
         count.textContent = 'โหลดรายการไม่สำเร็จ'
       }
@@ -767,14 +787,17 @@ async function render() {
     }
     if (active === 'organization' && management?.users) {
       updateLocation(active, organizationLabel, 'ตั้งค่าเว็บไซต์')
-      return await renderOrganization(main, { api, dialog, showDialog, notify: message => notify(message, 'accounts') })
+      return await renderOrganization(main, { api, dialog, showDialog, notify: notifyAccounts })
     }
     if (active === 'profile' && session.account) {
       updateLocation(active, profileLabel, '')
+      const email = session.account.email
       return await renderPersonalProfile(main, api, profile => {
         if (session.account?.email !== profile.email) return
         session.account = { ...session.account, firstName: profile.firstName, lastName: profile.lastName, avatarUrl: profile.avatarUrl }
         updateAccount()
+      }, (message, kind, liveRegion) => {
+        if (session.account?.email === email) notifyAccounts(message, kind, liveRegion)
       })
     }
     if (active === 'management-reports' && management?.reports) {
@@ -783,7 +806,7 @@ async function render() {
     }
     if (active === 'management-users' && management?.users) {
       updateLocation(active, managementLabels.users, 'จัดการระบบ')
-      return renderUsers(main, { api, dialog, showDialog, notify: message => notify(message, 'accounts') })
+      return renderUsers(main, { api, dialog, showDialog, notify: notifyAccounts })
     }
     if (active === 'management-settings' && management?.settings) {
       updateLocation(active, managementLabels.settings, 'Workspace')
@@ -819,8 +842,7 @@ async function render() {
 async function applySession(next: Session) {
   const nextCatalog = next.role ? await api<{ models: CatalogEntry[]; management?: ManagementAccess }>('/api/catalog') : { models: [] }
   if (next.role && !role) overviewIntroPending = true
-  clearTimeout(noticeTimer)
-  $('#notice').textContent = ''
+  clearNotice()
   latestNotice.textContent = emptyNotice
   noticeDot.hidden = true
   session = next
@@ -841,8 +863,8 @@ async function applySession(next: Session) {
         display.applyPreferences(saved.values)
         display.remember()
       }
-    } catch (error) { notify(messageOf(error)) }
-    if (management.settingsWrite) display.quickChange(patch => { void savePreferences(patch).catch(error => notify(messageOf(error))) })
+    } catch (error) { notify(messageOf(error), 'error') }
+    if (management.settingsWrite) display.quickChange(patch => { void savePreferences(patch).catch(error => notify(messageOf(error), 'error')) })
   }
   const website = next.dataSource === 'website'
   for (const label of document.querySelectorAll('[data-environment]')) {
@@ -880,7 +902,7 @@ async function logout() {
     await api('/api/account/logout', 'POST')
     history.replaceState(null, '', location.pathname)
     await applySession({ ...session, role: null, account: null, onboarding: false })
-  } catch (error) { notify(messageOf(error)) }
+  } catch (error) { notify(messageOf(error), 'error') }
   finally { signout.disabled = false }
 }
 signout.onclick = logout

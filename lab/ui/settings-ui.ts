@@ -1,13 +1,13 @@
 import { themeNames } from './appearance.js'
 import type { Api } from './contracts.js'
-import { element, messageOf } from './dom.js'
+import { element, messageOf, reportFormError, type Notify } from './dom.js'
 import { defaultGeneral, preferenceOptions, type GeneralSettings, type Preferences } from './management-contracts.js'
 import { html, renderAudit } from './users-ui.js'
 
 type SettingsUI = {
   api: Api; admin: boolean; company: boolean; preferences: () => Preferences
   canWrite: boolean
-  save: (value: Preferences) => Promise<void>; notify: (message: string) => void
+  save: (value: Preferences) => Promise<void>; notify: Notify
   selectAppearance: (patch: Partial<Preferences>) => Promise<void>
   subscribe: (handler: () => void) => () => void
 }
@@ -86,9 +86,10 @@ function renderPreferences(outlet: HTMLElement, ui: SettingsUI) {
     try {
       const values = read()
       await ui.save({ ...values, theme: ui.preferences().theme, motion: ui.preferences().motion })
-      ui.notify('บันทึกการตั้งค่าแล้ว')
+      ui.notify('บันทึกการตั้งค่าแล้ว', 'success')
+    } catch (cause) {
+      reportFormError(cause, ui.notify, result)
     }
-    catch (cause) { result.textContent = messageOf(cause) }
     finally { button.disabled = false }
   }
 }
@@ -149,8 +150,8 @@ async function renderGeneral(outlet: HTMLElement, ui: SettingsUI) {
           values: { social, language: entry.get('language'), dateStyle: entry.get('dateStyle'), timeStyle: entry.get('timeStyle'), timeZone: entry.get('timeZone') }, revision,
         })
         revision = saved.revision
-        ui.notify('บันทึกช่องทางบริษัทแล้ว')
-      } catch (cause) { result.textContent = messageOf(cause) }
+        ui.notify('บันทึกช่องทางบริษัทแล้ว', 'success')
+      } catch (cause) { reportFormError(cause, ui.notify, result) }
       finally { button.disabled = false }
     }
   } catch (cause) { feedback(social, cause) }
@@ -199,7 +200,7 @@ async function renderNotifications(outlet: HTMLElement, ui: SettingsUI) {
         await ui.api('/api/manage/notices', 'POST', { seen: rows[0].occurredAt })
         if (outlet.isConnected) await renderNotifications(outlet, ui)
       } catch (cause) {
-        ui.notify(messageOf(cause))
+        ui.notify(messageOf(cause), 'error')
         button.disabled = false
       }
     }

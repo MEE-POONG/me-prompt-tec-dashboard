@@ -1,4 +1,4 @@
-import { actionButton, element, fileBase64, icon, messageOf, showAccountAvatar } from './dom.js'
+import { actionButton, element, fileBase64, icon, messageOf, reportFormError, showAccountAvatar, type Notify } from './dom.js'
 import { fileLimitLabel, maxFileBytes, type Api } from './contracts.js'
 import { profileSkillLimit, type Department, type Organization, type PersonalProfile, type Position } from './management-contracts.js'
 import { enforceGrantView, formDialog, grantTable, html, readGrants, type ManagementDialog } from './users-ui.js'
@@ -27,7 +27,7 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
       html(department?.name) + '"></label>', 'บันทึกแผนก', async data => {
       const saved = await ui.api<{ id: string }>('/api/manage/departments', department ? 'PATCH' : 'POST', { ...department, name: data.get('name') })
       selected = saved.id
-      ui.notify('บันทึกแผนกแล้ว')
+      ui.notify(department ? 'บันทึกแผนกแล้ว' : 'เพิ่มแผนกแล้ว', 'success')
       await load()
     })
   }
@@ -47,7 +47,7 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
           ...(position && { id: position.id, revision: position.revision }), name: data.get('name'), departmentId, grants: readGrants(data, resources),
         })
         selected = departmentId
-        ui.notify('บันทึกตำแหน่งและสิทธิ์แล้ว')
+        ui.notify(position ? 'บันทึกตำแหน่งและสิทธิ์แล้ว' : 'เพิ่มตำแหน่งแล้ว', 'success')
         await load()
       })
     enforceGrantView(form)
@@ -57,7 +57,7 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
     const label = kind === 'departments' ? 'แผนก' : 'ตำแหน่ง'
     formDialog(ui, 'ลบ' + label, row.name, '<p class="full">ยืนยันลบ' + label + ' <strong>' + html(row.name) + '</strong>?</p>', 'ยืนยันการลบ', async () => {
       await ui.api('/api/manage/' + kind, 'DELETE', { id: row.id, revision: row.revision })
-      ui.notify('ลบ' + label + 'แล้ว')
+      ui.notify('ลบ' + label + 'แล้ว', 'success')
       await load()
     })
   }
@@ -106,7 +106,7 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
       draw()
     } catch (cause) {
       if (outlet.isConnected) {
-        if (directory) ui.notify(messageOf(cause))
+        if (directory) ui.notify(messageOf(cause), 'error')
         else loadError(outlet, cause, load)
       }
     } finally { outlet.setAttribute('aria-busy', 'false') }
@@ -125,7 +125,7 @@ const photoMarkup = '<div class="profile-photo"><div class="profile-avatar-frame
   '<button type="button" data-delete-avatar hidden>ลบรูป</button><button type="button" data-undo-avatar hidden>คืนรูปเดิม</button></div>' +
   '<p class="profile-photo-note" role="status"></p></div></div>'
 
-export async function renderPersonalProfile(main: HTMLElement, api: Api, updateAccount: (profile: PersonalProfile) => void) {
+export async function renderPersonalProfile(main: HTMLElement, api: Api, updateAccount: (profile: PersonalProfile) => void, notify: Notify) {
   main.innerHTML = title('โปรไฟล์ของฉัน', 'จัดการรูปโปรไฟล์ ชื่อ ทักษะ และรหัสผ่านสำหรับบัญชีหลังบ้าน') +
     '<div class="personal-profile"><section class="panel" data-profile></section><section class="panel" data-profile-security></section></div>'
   const outlet = element('[data-profile]', main)
@@ -232,13 +232,21 @@ export async function renderPersonalProfile(main: HTMLElement, api: Api, updateA
       try {
         const avatar = avatarDraft instanceof File ? await fileBase64(avatarDraft) : avatarDraft
         const result = await api<PersonalProfile>('/api/manage/me', 'PATCH', { ...data, revision, account: profile.email, avatar })
+        const previousAvatar = avatarUrl
         revision = result.revision
         avatarUrl = result.avatarUrl
         savedName = result.firstName + ' ' + result.lastName
         discardFile(undefined)
         updateAccount(result)
         saved.textContent = 'บันทึกแล้ว'
-      } catch (cause) { saved.textContent = ''; error.textContent = messageOf(cause) }
+        let message = 'บันทึกโปรไฟล์แล้ว'
+        if (avatar === null) message = 'ลบรูปโปรไฟล์แล้ว'
+        else if (avatar !== undefined) message = previousAvatar ? 'เปลี่ยนรูปโปรไฟล์แล้ว' : 'เพิ่มรูปโปรไฟล์แล้ว'
+        notify(message, 'success', saved)
+      } catch (cause) {
+        saved.textContent = ''
+        reportFormError(cause, notify, error)
+      }
       finally { save.disabled = upload.disabled = remove.disabled = undo.disabled = false; form.removeAttribute('aria-busy') }
     }
     const recover = security.querySelector<HTMLButtonElement>('[data-recover]')
