@@ -280,7 +280,7 @@ export async function startApp(database: Database, {
     })
   }
 
-  let origin = ''
+  const localOrigins = new Map<string, string>()
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -292,7 +292,8 @@ export async function startApp(database: Database, {
     }
     try {
       const method = req.method
-      if (req.headers.host !== new URL(origin).host || req.headers.origin && req.headers.origin !== origin) throw new HttpError(403, 'เปิดจากที่อยู่ทดสอบในเครื่อง')
+      const origin = localOrigins.get(req.headers.host ?? '')
+      if (!origin || req.headers.origin && req.headers.origin !== origin) throw new HttpError(403, 'เปิดจากที่อยู่ทดสอบในเครื่อง')
       const url = new URL(req.url ?? '/', origin)
       if (method === 'GET' && Object.hasOwn(assets, url.pathname)) {
         const [file, type] = assets[url.pathname]
@@ -424,7 +425,9 @@ export async function startApp(database: Database, {
   })
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('ไม่พบพอร์ตของเซิร์ฟเวอร์')
-  origin = 'http://127.0.0.1:' + address.port
+  const origin = 'http://localhost:' + address.port
+  localOrigins.set('localhost:' + address.port, origin)
+  localOrigins.set('127.0.0.1:' + address.port, 'http://127.0.0.1:' + address.port)
   return { url: origin, stop: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) }
 }
 

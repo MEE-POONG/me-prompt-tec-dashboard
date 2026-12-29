@@ -16,7 +16,7 @@ try {
 const port = Number(process.env.MEPT_PORT || 4338)
 const host = process.env.MEPT_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1'
 const connectionUrl = process.env.MEPT_TEST_DATABASE_URL?.trim() || undefined
-const appPortBusy = `พอร์ตหลังบ้าน ${port} กำลังถูกใช้งาน หากเปิด MEPT อยู่แล้ว ให้ใช้ http://127.0.0.1:${port}/ หรือกด Ctrl+C ในเทอร์มินัลเดิมก่อนเปิดใหม่`
+const appPortBusy = `พอร์ตหลังบ้าน ${port} กำลังถูกใช้งาน หากเปิด MEPT อยู่แล้ว ให้ใช้ http://localhost:${port}/ หรือกด Ctrl+C ในเทอร์มินัลเดิมก่อนเปิดใหม่`
 const databasePortBusy = `พอร์ต MongoDB ${persistentMongoPort} กำลังถูกใช้งาน ให้ตรวจว่าเปิด MEPT หรือ MongoDB ค้างอยู่หรือไม่`
 const databasePathBusy = 'โฟลเดอร์ .lab-runtime/data/mongoDBTEST ถูกใช้งานอยู่ ให้ปิดตัวที่ใช้ฐานนี้ก่อนเปิด MEPT ใหม่'
 

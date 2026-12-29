@@ -107,11 +107,15 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
   }
   const records = (name: string, id?: string) => '/api/records/' + name + (id == null ? '' : '/' + encodeURIComponent(id))
   const ids: Record<string, string> = {}
+  const loopbackUrl = server.url.replace('localhost', '127.0.0.1')
+  assert.equal(new URL(server.url).hostname, 'localhost')
   assert.equal((await req('/healthz')).out.ok, true)
+  assert.equal((await fetch(loopbackUrl + '/healthz')).status, 200)
   assert.equal((await req('/readyz')).out.ok, true)
   await req('/api/catalog', 'GET', undefined, 401)
   await req('/api/session', 'POST', { role: 'admin' }, 403, { Origin: 'https://example.test' })
-  cookie = (await req('/api/session', 'POST', { role: 'admin' })).cookie
+  await req('/api/session', 'POST', { role: 'admin' }, 403, { Origin: loopbackUrl })
+  cookie = (await req('/api/session', 'POST', { role: 'admin' }, 200, { Origin: server.url })).cookie
   const catalog: CatalogEntry[] = (await req('/api/catalog')).out.models
   assert.equal(catalog.length, 20)
   const rows: [name: string, payload: () => RecordData, update: RecordData][] = [
