@@ -1,4 +1,4 @@
-import { managedProjectImageId, referencedProjectImages, type CatalogEntry, type CatalogField, type RecordData } from './contracts.js'
+import { managedProjectImageId, managedProjectImagePrefix, referencedProjectImages, type CatalogEntry, type CatalogField, type RecordData } from './contracts.js'
 import { escapeLabel, icon } from './dom.js'
 
 const examples: Record<string, string> = {
@@ -39,6 +39,7 @@ const imageFields: Record<string, string> = { photoUrl: 'photoAlt', coverUrl: 'c
 const imageExtension = /\.(?:avif|gif|jpe?g|png|svg|webp)(?:[?#]|$)/i
 
 export function fieldPlaceholder(model: CatalogEntry, field: CatalogField) {
+  if (model.name === 'WebsiteContent' && field.name === 'key') return 'เช่น story.start สำหรับปุ่มเริ่มสำรวจ'
   if (field.relation) return 'เลือก' + field.label
   if (field.email) return 'เช่น name@example.com'
   if (field.url) return 'เช่น https://example.com/' + (imageFields[field.name] ? 'image.jpg' : 'page')
@@ -55,7 +56,7 @@ export function imageUrl(value: unknown) {
     const parsed = new URL(text, location.origin)
     if (parsed.username || parsed.password) return ''
     const imageId = managedProjectImageId(text)
-    return imageId ? '/api/records/ProjectImage/' + imageId + '/files/data' : parsed.href
+    return imageId ? new URL('/api/records/ProjectImage/' + imageId + '/files/data', location.origin).href : parsed.href
   } catch { return '' }
 }
 
@@ -114,32 +115,36 @@ export function projectAttachments(row: RecordData) {
   return row.projectImageIds.map((value: unknown) => {
     const id = String(value)
     const src = '/api/records/ProjectImage/' + encodeURIComponent(id) + '/files/data'
-    return { id, src, used: usedImages.has(id) }
+    return { id, src, url: managedProjectImagePrefix + id, used: usedImages.has(id) }
   })
 }
 
 export function projectImages(row: RecordData, size = '') {
-  return projectAttachments(row).filter(image => !image.used).map(image => recordImage(image.src, 'รูปเพิ่มเติมของผลงาน', size)).join('')
+  const extra = projectAttachments(row).filter(image => !image.used)
+  const blocks = Array.isArray(row.contentBlocks) ? row.contentBlocks : []
+  const sources = new Set([...blocks.filter(block => block?.type === 'image').map(block => imageUrl(block.url)), ...extra.map(image => image.src)].filter(Boolean))
+  const cover = imageUrl(row.coverUrl)
+  return [...sources].filter(src => src !== cover).map(src => recordImage(src, String(row.title ?? ''), size)).join('')
 }
 
 export function fieldImages(model: CatalogEntry, field: string, row: RecordData, label: string, size = '') {
   const value = row[field]
   if (isImageInput(field)) {
     const src = recordImageUrl(model, field, value, row)
-    const alt = String((field === 'resultUrl' ? row.imageAlt : row[imageFields[field]]) || label)
+    const alt = String(row[model.title] || label)
     return src ? recordImage(src, alt, size) : ''
   }
   if (field === 'contentBlocks' && Array.isArray(value)) {
     return value.map((block: unknown) => {
       if (!block || typeof block !== 'object' || !('type' in block) || block.type !== 'image' || !('url' in block)) return ''
       const src = imageUrl(block.url)
-      return src ? recordImage(src, String('alt' in block && block.alt || label), size) : ''
+      return src ? recordImage(src, String(row[model.title] || label), size) : ''
     }).join('')
   }
   if (value && typeof value === 'object' && 'imagePreview' in value && value.imagePreview === true) {
     const id = row[model.identifier] ?? row.id
     const path = '/api/records/' + model.name + '/' + encodeURIComponent(String(id)) + '/files/' + field
-    return recordImage(path, String(row.logoAlt || row.imageAlt || label), size)
+    return recordImage(path, String(row[model.title] || label), size)
   }
   return ''
 }

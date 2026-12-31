@@ -2,6 +2,8 @@ export const maxFileBytes = 5 * 1024 * 1024
 export const maxFileBase64Length = Math.ceil(maxFileBytes / 3) * 4
 export const fileLimitLabel = maxFileBytes / (1024 * 1024) + ' MB'
 export const maxRecordCodeLength = 120
+export const maxAlbumUploads = 4
+export const maxProjectBlocks = 32
 export const managedProjectImagePrefix = '/api/public/project-images/'
 export const managedProjectImageId = (url: string) => url.startsWith(managedProjectImagePrefix) &&
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(url.slice(managedProjectImagePrefix.length))

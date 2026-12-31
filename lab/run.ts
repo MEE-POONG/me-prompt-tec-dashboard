@@ -7,16 +7,17 @@ import { startApp } from './server.ts'
 import { configuredAuth } from './auth-providers.ts'
 import { resourceImages } from './resource-images.ts'
 
+const demo = process.argv.includes('--demo')
 try {
-  loadEnvFile(new URL('../.env.auth', import.meta.url))
+  if (!demo) loadEnvFile(new URL('../.env.auth', import.meta.url))
 } catch (error) {
   if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error
 }
 
-const port = Number(process.env.MEPT_PORT || 10003)
-const host = process.env.MEPT_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1'
-const testMode = process.argv.includes('--test')
-const connectionUrl = process.env.MEPT_TEST_DATABASE_URL?.trim() || undefined
+const port = Number(process.env.MEPT_PORT || (demo ? 10004 : 10003))
+const host = !demo && process.env.MEPT_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1'
+const testMode = demo || process.argv.includes('--test')
+const connectionUrl = demo ? undefined : process.env.MEPT_TEST_DATABASE_URL?.trim() || undefined
 const sharedAccounts = !testMode && process.env.MEPT_SHARED_ACCOUNTS === '1'
 const appPortBusy = `พอร์ตหลังบ้าน ${port} กำลังถูกใช้งาน หากเปิด MEPT อยู่แล้ว ให้ใช้ http://localhost:${port}/ หรือกด Ctrl+C ในเทอร์มินัลเดิมก่อนเปิดใหม่`
 const databasePortBusy = `พอร์ต MongoDB ${persistentMongoPort} กำลังถูกใช้งาน ให้ตรวจว่าเปิด MEPT หรือ MongoDB ค้างอยู่หรือไม่`
@@ -46,24 +47,25 @@ function checkPort(port: number, host: string, message: string) {
 
 try {
   await checkPort(port, host, appPortBusy)
-  if (!connectionUrl && !sharedAccounts) await checkPort(persistentMongoPort, '127.0.0.1', databasePortBusy)
+  if (!demo && !connectionUrl && !sharedAccounts) await checkPort(persistentMongoPort, '127.0.0.1', databasePortBusy)
 
   const dashboardEnv = new URL('../.env', import.meta.url)
   const websiteEnv = new URL('../../me-prompt-tec/.env', import.meta.url)
-  const settings = { ...readEnv(dashboardEnv), ...readEnv(websiteEnv), ...process.env }
+  const settings = demo ? {} as NodeJS.ProcessEnv : { ...readEnv(dashboardEnv), ...readEnv(websiteEnv), ...process.env }
   const websiteUrl = testMode ? undefined : settings.DATABASE_URL?.trim() || undefined
   const aiExpressUrl = settings.AI_EXPRESS_MONGODB_URL?.trim() || undefined
   const authEnv = sharedAccounts ? { ...process.env, ADMIN_EMAIL: settings.ADMIN_EMAIL } : process.env
-  const authOptions = configuredAuth(authEnv, { googleEnvFile: dashboardEnv })
-  const db = await startDatabase({ persistent: true, connectionUrl, sharedAccounts, websiteUrl, aiExpressUrl })
+  const authOptions = demo ? undefined : configuredAuth(authEnv, { googleEnvFile: dashboardEnv })
+  const db = await startDatabase({ persistent: !demo, connectionUrl, sharedAccounts, websiteUrl, aiExpressUrl })
   try {
     const app = await startApp(db, {
-      port, host,
+      port, host, demo,
       delay: Math.min(5000, Number(process.env.MEPT_DELAY || 0)),
       authOptions,
-      resource: resourceImages(testMode ? process.env : settings),
+      resource: resourceImages(demo ? {} : testMode ? process.env : settings),
     })
-    console.log(db.websiteMode ? 'MEPT-REBUILD · MongoDB เว็บไซต์' : 'MEPT-REBUILD v1 · mongoDBTEST')
+    console.log(demo ? 'MEPT-REBUILD · ข้อมูลตัวอย่างใน MongoDB ชั่วคราว' :
+      db.websiteMode ? 'MEPT-REBUILD · MongoDB เว็บไซต์' : 'MEPT-REBUILD v1 · mongoDBTEST')
     console.log(app.url)
     let closing = false
     async function stop() {

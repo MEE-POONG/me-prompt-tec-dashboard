@@ -3,6 +3,7 @@
   "compilerOptions": {
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": [],
+    "resolveJsonModule": true,
     "allowImportingTsExtensions": false,
     "noEmit": false,
     "noEmitOnError": true,

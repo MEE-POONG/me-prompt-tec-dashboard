@@ -72,6 +72,20 @@ function fileSizeLabel(bytes: number) {
   return fileNumber.format(bytes / (1024 * 1024)) + ' MB'
 }
 
+export async function drawFileImage(file: File, canvas: HTMLCanvasElement, maxSide: number, active: () => boolean) {
+  // The app only permits HTTP(S) image sources. Decode drafts without a URL or upload.
+  const bitmap = await createImageBitmap(file)
+  try {
+    if (!active()) return
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('แสดงตัวอย่างรูปนี้ไม่ได้')
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  } finally { bitmap.close() }
+}
+
 export function installFilePickers(form: HTMLFormElement) {
   for (const picker of form.querySelectorAll<HTMLElement>('[data-file-picker]')) {
     const input = element<HTMLInputElement>('input[type=file]', picker)
@@ -84,23 +98,16 @@ export function installFilePickers(form: HTMLFormElement) {
     const remove = element<HTMLButtonElement>('[data-remove-file]', picker)
 
     async function preview(file: File) {
-      let bitmap: ImageBitmap | undefined
+      const active = () => picker.isConnected && input.files?.[0] === file
       try {
-        // Decode the local file directly, with the same content security policy as the rest of the app.
-        bitmap = await createImageBitmap(file)
-        if (!picker.isConnected || input.files?.[0] !== file) return
-        const context = canvas.getContext('2d')
-        if (!context) return
-        const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height))
-        canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-        canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+        await drawFileImage(file, canvas, 320, active)
+        if (!active()) return
         fileIcon.hidden = true
         canvas.hidden = false
         picker.setAttribute('data-image-preview', '')
       } catch {
-        if (picker.isConnected && input.files?.[0] === file) meta.textContent += ' · แสดงตัวอย่างรูปนี้ไม่ได้'
-      } finally { bitmap?.close() }
+        if (active()) meta.textContent += ' · แสดงตัวอย่างรูปนี้ไม่ได้'
+      }
     }
 
     function update() {

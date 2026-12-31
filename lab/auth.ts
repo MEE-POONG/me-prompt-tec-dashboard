@@ -70,6 +70,12 @@ type AuthRequest = {
 async function passwordHash(password: string, salt = randomBytes(16).toString('hex')) {
   return salt + ':' + (await derive(password, salt)).toString('hex')
 }
+
+export async function initializeDemoOwner(db: DatabaseClient, { email, password }: { email: string; password: string }) {
+  await db.backofficeAccount.update({ where: { email }, data: {
+    firstName: 'ผู้ดูแล', lastName: 'ตัวอย่าง', passwordHash: await passwordHash(password), onboardingRequired: false,
+  } })
+}
 async function matches(password: string, saved: string | null | undefined) {
   const [salt] = (saved || '').split(':')
   const computed = await passwordHash(password, salt || '00000000000000000000000000000000')

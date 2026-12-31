@@ -57,6 +57,7 @@ model Person {
   biography    String                  @default("")
   photoUrl     String?
   photoAlt     String                  @default("")
+  /// ข้อมูลส่วนตัวและประวัติการทำงาน ตำแหน่งหลักอ้างอิงจาก positionId
   personnelDetails Json?
   profilePhoto Bytes?
   profilePhotoUpdatedAt DateTime?
@@ -161,9 +162,15 @@ model InternshipCohortMember {
   @@map("internship_cohort_members")
 }
 
+enum PartnerKind {
+  organization
+  individual
+}
+
 model Partner {
   id           String    @id @default(auto()) @map("_id") @db.ObjectId
   name         String
+  kind         PartnerKind?
   logoUrl      String?
   logoAlt      String    @default("")
   websiteUrl   String?

@@ -2,16 +2,18 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { createCatalog, type Model } from './catalog.ts'
-import { createAccountAuth, type AuthOptions } from './auth.ts'
+import { createAccountAuth, initializeDemoOwner, type AuthOptions } from './auth.ts'
+import { demoOwner, seedExamples } from './demo-data.ts'
 import { manage } from './management.ts'
-import { applyPosition, describePersonnel, getPersonnel, linkPersonnel, organization, organizationOptions, personnelAccess, personnelCode, personnelType,
+import { applyPosition, describePersonnel, getPersonnel, linkPersonnel, organization, organizationOptions, personnelAccess,
   profilePhotoPath, savePersonnel, selectedAccount, setPersonnelDuty, writeOrganization } from './personnel.ts'
 import { changesRestrictedField, permissionCheck, permissionResources, positionPermissionCheck, positionResources, recordPermission } from './permissions.ts'
 import { analytics, reportFile } from './reports.ts'
+import { albumRemovals, changeAlbum, prepareAlbumUploads } from './project-album.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
 import { companyLogoUrl, isResourceFileId, rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
-import { fileLimitLabel, maxFileBase64Length, maxFileBytes, maxRecordCodeLength, profileAvatarPath, referencedProjectImages, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
+import { fileLimitLabel, managedProjectImageId, maxAlbumUploads, maxFileBase64Length, maxFileBytes, maxRecordCodeLength, profileAvatarPath, referencedProjectImages, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
 import { PersonnelValidationError } from './ui/personnel-contracts.ts'
 
 const assets: Record<string, [file: string, mime: string]> = {
@@ -82,6 +84,7 @@ function convert(field: CatalogField, value: unknown) {
   if (field.objectId && !/^[a-f0-9]{24}$/i.test(text)) invalid('ต้องเป็น ObjectId 24 หลัก')
   if (field.email && text && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) invalid('รูปแบบอีเมลไม่ถูกต้อง')
   if (field.url && text) {
+    if (field.name === 'coverUrl' && managedProjectImageId(text)) return text
     try { if (!['http:', 'https:'].includes(new URL(text).protocol)) invalid('ต้องเป็น URL แบบ http หรือ https') }
     catch { invalid('ต้องเป็น URL แบบ http หรือ https') }
   }
@@ -110,8 +113,11 @@ function responseRow(model: Model, row: RecordData) {
   const uploaded = resourceImage(data.resourceImage)
   delete data.resourceImage
   if (model.name === 'Person') {
-    data.personnelCode = personnelCode(String(row.id))
-    data.personnelType = personnelType(row.personnelDetails)
+    const details = isObject(row.personnelDetails) && isObject(row.personnelDetails.details) ? row.personnelDetails.details : null
+    if (details) data.personnelSummary = {
+      department: typeof details.department === 'string' ? details.department : '',
+      position: typeof details.position === 'string' ? details.position : '',
+    }
     if (row.profilePhotoUpdatedAt) data.profileAvatarUrl = profilePhotoPath(String(row.id))
     delete data.profilePhotoUpdatedAt
     delete data.personnelDetails
@@ -158,28 +164,22 @@ const idValue = (model: Model, id: string) => model.name === 'AdminSession' ? 'f
 const idWhere = (model: Model, id: string) => ({ [idKey(model)]: idValue(model, id) })
 const parentFields: Record<string, string> = { ProjectContributor: 'projectId', InternshipCohortMember: 'cohortId' }
 
-type AppOptions = { port?: number; host?: string; delay?: number; fixtureRoles?: boolean; authOptions?: AuthOptions; resource?: ResourceImages }
+type AppOptions = { port?: number; host?: string; delay?: number; fixtureRoles?: boolean; authOptions?: AuthOptions; resource?: ResourceImages; demo?: boolean }
 
 export async function startApp(database: Database, {
-  port = 0, host = '127.0.0.1', delay = 0, fixtureRoles = false, authOptions, resource = resourceImages(process.env),
+  port = 0, host = '127.0.0.1', delay = 0, fixtureRoles = false, authOptions, resource = resourceImages(process.env), demo = false,
 }: AppOptions = {}) {
   const { client, authClient, aiExpressClient, websiteMode, sharedAccounts } = database
   if (fixtureRoles && websiteMode) throw new Error('ต้องใช้บัญชีหลังบ้านกับฐานข้อมูลเว็บไซต์')
+  if (demo && (host !== '127.0.0.1' || !database.ephemeral || fixtureRoles)) throw new Error('เดโมใช้ MongoDB ชั่วคราวบนเครื่องนี้เท่านั้น')
   const auth = fixtureRoles ? null : await createAccountAuth(authClient, {
-    ...authOptions, dataSource: websiteMode ? 'website' : 'test', accountSource: sharedAccounts ? 'shared' : 'local',
+    ...(demo ? { ownerEmail: demoOwner.email } : authOptions), dataSource: websiteMode ? 'website' : 'test', accountSource: sharedAccounts ? 'shared' : 'local',
   }, email => personnelAccess(client, email))
   const catalog = createCatalog(database.models, database.source).filter(model => fixtureRoles || model.group !== 'ผู้ใช้และสิทธิ์')
   const resources = permissionResources(catalog)
   const delegable = positionResources(resources)
   const byName = new Map(catalog.map(model => [model.name, model]))
   const login = new Map<string, { role: Role; expires: number }>()
-  const fixtures: Record<string, RecordData> = {
-    WebsiteContent: { key: 'home.hero.title', th: 'เทคโนโลยีที่ออกแบบเพื่อคนทำงาน', en: 'Technology for real work' },
-    Project: { slug: 'workspace-portal', title: 'พอร์ทัลทีมงาน', summary: 'ระบบรวบรวมงานและข้อมูลทีม' },
-    InternshipApplication: { applicantName: 'ผู้สมัครตัวอย่าง', email: 'intern@example.test', school: 'สถาบันตัวอย่าง', interestArea: 'ออกแบบเว็บ', privacyNoticeVersion: 'demo-v1' },
-    AiExpressSoftware: { title: 'ตัวอย่างเครื่องมือช่วยงาน', repo: 'example/demo-tools', sequence: 1 },
-    AiExpressPrompt: { title: 'ตัวอย่างพรอมต์สรุปโครงการ', category: 'งานทีม', author: 'นักทดสอบ', email: 'writer@example.test', prompt: 'ช่วยสรุปเป้าหมาย', result: 'สรุปตัวอย่าง', status: 'pending', reviewNote: '', revision: randomUUID() },
-  }
   let writes: Promise<void> = Promise.resolve()
   const serialize = <T>(action: () => Promise<T>) => {
     const task = writes.then(action)
@@ -189,6 +189,10 @@ export async function startApp(database: Database, {
   const clientFor = (name: string) => name.startsWith('AiExpress') ? aiExpressClient : client
   const store = (name: string, db: DatabaseTransaction = clientFor(name)) =>
     (db as unknown as Record<string, Collection<RecordData>>)[dbNames(name)]
+  if (demo) {
+    await initializeDemoOwner(authClient, demoOwner)
+    await seedExamples(client, store)
+  }
 
   async function browseRows(model: Model, rows: RecordData[], can: ReturnType<typeof permissionCheck>, managePersonnel: boolean) {
     const result = rows.map(row => responseRow(model, row))
@@ -253,7 +257,11 @@ export async function startApp(database: Database, {
       const client = clientFor(model.name)
       const create = method === 'POST'
       const company = create && model.name === 'CompanyProfile'
-      const data = method === 'DELETE' ? {} : readData(model, company && isObject(body) ? { ...body, id: 'company' } : body, create)
+      const { albumFiles, removeAlbumImages, ...fields } = model.name === 'Project' && body ? body : {}
+      const data = method === 'DELETE' ? {} : readData(model, model.name === 'Project' && body ? fields : company && isObject(body) ? { ...body, id: 'company' } : body, create)
+      const album = albumFiles === undefined ? [] : await prepareAlbumUploads(albumFiles)
+      const removals = removeAlbumImages === undefined ? [] : albumRemovals(removeAlbumImages)
+      const editsAlbum = album.length || removals.length
       const field = model.fields.find(field => field.type === 'Bytes')
       const file = field && data[field.name] as BinaryInput | null | undefined
       const where = id === undefined ? undefined : idWhere(model, id)
@@ -271,7 +279,11 @@ export async function startApp(database: Database, {
         const mime = rasterMime(file.bytes)
         const image = mime || imageModels.has(model.name) || imageFilename.test(filename) ||
           (file.mimeType || String(data.mime ?? '')).toLowerCase().startsWith('image/')
-        if (image) {
+        if (image && demo) {
+          if (!resourceImageMime(mime)) throw new HttpError(422, field.label + ' รองรับรูป PNG, JPG, WebP และ GIF')
+          data[field.name] = file.bytes
+          if (model.name === 'WebsiteContent') { data.filename = filename; data.mime = mime }
+        } else if (image) {
           if (!resourceImageMime(mime)) throw new HttpError(422, field.label + ' รองรับรูป PNG, JPG, WebP และ GIF')
           await checkCompany(client)
           const current = where && await store(model.name).findUnique({ where, select: selectFor(model) })
@@ -292,6 +304,10 @@ export async function startApp(database: Database, {
       try {
         return await client.$transaction(async db => {
           const delegate = store(model.name, db)
+          async function updateAlbumFiles(projectId: unknown) {
+            if (removals.length) await store('ProjectImage', db).deleteMany({ where: { projectId, id: { in: removals } } })
+            for (const image of album) await store('ProjectImage', db).create({ data: { ...image, projectId } })
+          }
           if (create) {
             await checkCompany(db)
             await verifyLinks(model, data, db)
@@ -299,7 +315,10 @@ export async function startApp(database: Database, {
             if (model.name === 'PasswordChallenge') data.tokenHash = 'fixture:' + randomUUID()
             if (model.name === 'AiExpressPrompt') data.revision = randomUUID()
             if (model.name === 'Person') await applyPosition(db, data)
+            if (model.name === 'Project' && typeof data.coverUrl === 'string' && managedProjectImageId(data.coverUrl)) throw new HttpError(422, 'เลือกรูปปกที่เป็นของผลงานนี้')
+            if (editsAlbum) data.contentBlocks = changeAlbum(data, album, removals)
             const row = await delegate.create({ data, select: selectFor(model) })
+            if (editsAlbum) await updateAlbumFiles(row.id)
             if (model.name === 'Person' && accountEmail) await linkPersonnel(db, String(row.id), accountEmail)
             return row
           }
@@ -324,7 +343,7 @@ export async function startApp(database: Database, {
             await delegate.delete({ where, select: { [idKey(model)]: true } })
             return null
           }
-          if (!Object.keys(data).length && accountEmail === undefined) throw new HttpError(422, 'กรุณาระบุช่องที่ต้องการแก้ไข')
+          if (!Object.keys(data).length && accountEmail === undefined && !editsAlbum) throw new HttpError(422, 'กรุณาระบุช่องที่ต้องการแก้ไข')
           if (!uploaded && field && Object.hasOwn(data, field.name)) {
             data.resourceImage = null
             const previousImage = resourceImage(current.resourceImage)
@@ -345,6 +364,16 @@ export async function startApp(database: Database, {
             if (accountEmail !== undefined) {
               data.relationRevision = { increment: 1 }
               await linkPersonnel(db, String(current.id), accountEmail)
+            }
+          }
+          if (editsAlbum) {
+            data.contentBlocks = changeAlbum({ ...current, ...data }, album, removals)
+            await updateAlbumFiles(current.id)
+          }
+          if (model.name === 'Project' && typeof data.coverUrl === 'string') {
+            const cover = managedProjectImageId(data.coverUrl)
+            if (cover && !await store('ProjectImage', db).findFirst({ where: { id: cover, projectId: current.id }, select: { id: true } })) {
+              throw new HttpError(422, 'เลือกรูปปกที่เป็นของผลงานนี้')
             }
           }
           return delegate.update({ where, data, select: selectFor(model) })
@@ -473,16 +502,7 @@ export async function startApp(database: Database, {
       if (url.pathname === '/api/examples' && method === 'POST') {
         if (websiteMode) throw new HttpError(404, 'ไม่พบเส้นทาง')
         if (role !== 'admin') throw new HttpError(403, 'ต้องใช้ผู้ดูแลทดสอบ')
-        await serialize(async () => {
-          for (const [name, data] of Object.entries(fixtures)) {
-            const delegate = store(name)
-            const keys: Record<string, string> = {
-              WebsiteContent: 'key', Project: 'slug', InternshipApplication: 'email', AiExpressSoftware: 'repo', AiExpressPrompt: 'email',
-            }
-            const key = keys[name]
-            if (!await delegate.findFirst({ where: { [key]: data[key] } })) await delegate.create({ data })
-          }
-        })
+        await serialize(() => seedExamples(client, store))
         return send(200, { ok: true })
       }
       const match = url.pathname.match(/^\/api\/records\/([A-Za-z]+)(?:\/([^/]+)(?:\/files\/([A-Za-z][A-Za-z0-9]*))?)?$/)
@@ -552,8 +572,14 @@ export async function startApp(database: Database, {
         return res.end(bytes)
       }
       if (method === 'POST' && !id || method === 'PATCH' && id) {
-        const limit = model.fields.some(field => field.type === 'Bytes') ? fileBodyLimit : defaultBodyLimit
+        const limit = model.name === 'Project' ? maxAlbumUploads * maxFileBase64Length + 512 * 1024 :
+          model.fields.some(field => field.type === 'Bytes') ? fileBodyLimit : defaultBodyLimit
         let data = await bodyOf(req, limit)
+        if (model.name === 'Project' && data &&
+          (Object.hasOwn(data, 'albumFiles') && (!can('ProjectImage', 'view') || !can('ProjectImage', 'create')) ||
+           Object.hasOwn(data, 'removeAlbumImages') && (!can('ProjectImage', 'view') || !can('ProjectImage', 'delete')))) {
+          throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์แก้ไขอัลบั้ม')
+        }
         if (restricted && changesRestrictedField(model.name, data, can)) throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์เผยแพร่หรืออนุมัติรายการ')
         if (restricted && data && model.fields.some(field => field.relation && data?.[field.name] != null && !can(field.relation, 'view'))) {
           throw new HttpError(403, 'บัญชีนี้ไม่มีสิทธิ์ใช้ข้อมูลที่เชื่อมโยง')
@@ -568,8 +594,10 @@ export async function startApp(database: Database, {
           data = fields
         }
         const row = await mutate(model, method, id || undefined, data, accountEmail)
-        const result = row && responseRow(model, row)
-        return send(method === 'POST' ? 201 : 200, model.name === 'Person' && result ? (await describePersonnel(client, [result], managePersonnel))[0] : result)
+        const withRelations = model.name === 'Person' || model.name === 'Project' && data &&
+          (Object.hasOwn(data, 'albumFiles') || Object.hasOwn(data, 'removeAlbumImages'))
+        const result = row && (withRelations ? (await browseRows(model, [row], can, managePersonnel))[0] : responseRow(model, row))
+        return send(method === 'POST' ? 201 : 200, result)
       }
       if (method === 'DELETE' && id) return send(204, await mutate(model, method, id))
       if (method !== 'GET') throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
@@ -588,7 +616,7 @@ export async function startApp(database: Database, {
       const page = Math.max(1, Math.min(100000, Number.parseInt(url.searchParams.get('page') ?? '', 10) || 1))
       const size = Math.max(1, Math.min(100, Number.parseInt(url.searchParams.get('size') ?? '', 10) || 20))
       const searchFields = model.fields.filter(field => field.type === 'String' && !field.objectId && !field.choices && field.name !== 'positionId' &&
-        (model.columns.includes(field.name) || field.name === model.title || model.name === 'Person' && field.name === 'title' ||
+        (model.columns.includes(field.name) || field.name === model.title || model.name === 'Person' && ['title', 'slug'].includes(field.name) ||
          model.name === 'NetworkEdge' && field.name === 'labelEn'))
       const parent = url.searchParams.get('parent')
       const parentField = parentFields[model.name]
@@ -599,6 +627,14 @@ export async function startApp(database: Database, {
       }
       const scope = { ...(model.name === 'AdminSession' && sessionFixtureWhere), ...(parent && { [parentField]: parent.toLowerCase() }) }
       const matches: RecordData[] = q ? searchFields.map(field => ({ [field.name]: { contains: search, mode: 'insensitive' } })) : []
+      if (q && model.name === 'Person') {
+        const name = { contains: search, mode: 'insensitive' }
+        const departments = await client.backofficeDepartment.findMany({ where: { name }, select: { id: true } })
+        const positions = await client.backofficePosition.findMany({
+          where: { OR: [{ name }, { departmentId: { in: departments.map(row => row.id) } }] }, select: { id: true },
+        })
+        if (positions.length) matches.push({ positionId: { in: positions.map(row => row.id) } })
+      }
       if (q && model.name === 'NetworkEdge' && can('NetworkNode', 'view')) {
         const nodes = await store('NetworkNode').findMany({ where: { name: { contains: search, mode: 'insensitive' } }, select: { id: true } })
         const ids = nodes.map(node => node.id)

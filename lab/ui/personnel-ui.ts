@@ -1,15 +1,15 @@
 import { fileLimitLabel, maxFileBytes, type Api } from './contracts.js'
 import { actionButton, element, escapeLabel, fileBase64, filePicker, icon, installFilePickers, messageOf, showAccountAvatar } from './dom.js'
 import { profileSkillLimit, type Department, type Organization, type PersonalProfile, type Position } from './management-contracts.js'
-import { needsWorkDetails, personnelLabels, personnelStatuses, personnelTypes, PersonnelValidationError, validatePersonnel,
-  type PersonnelDetails, type PersonnelField, type PersonnelOptions, type PersonnelRecord, type PersonnelType } from './personnel-contracts.js'
+import { personnelLabels, personnelStatuses, PersonnelValidationError, validatePersonnel,
+  type PersonnelDetails, type PersonnelField, type PersonnelRecord } from './personnel-contracts.js'
 import { imageUrl, recordImage } from './record-fields.js'
 import { enforceGrantView, formDialog, grantTable, html, readGrants, type ManagementDialog } from './users-ui.js'
 
 type PersonnelEditor = {
   outlet: HTMLElement; api: Api; id?: string; active: () => boolean; cancel: () => void; saved: (record: PersonnelRecord) => Promise<void>
   assignment?: { linkAccount: boolean }
-  initialType?: PersonnelType
+  showInternship?: boolean
 }
 
 const organizationPath = '/api/manage/organization'
@@ -22,7 +22,7 @@ export function personnelPositionField({ departments, positions }: Organization,
     return group.length ? '<optgroup label="' + html(department.name) + '">' + group.map(position =>
       '<option value="' + html(position.id) + '"' + (position.id === value ? ' selected' : '') + '>' + html(position.name) + '</option>').join('') + '</optgroup>' : ''
   }).join('')
-  return '<label><span id="position-label">ตำแหน่งหลังบ้าน</span>' +
+  return '<label><span id="position-label">ตำแหน่ง</span>' +
     '<select name="positionId" id="field-positionId" aria-labelledby="position-label" aria-describedby="position-hint"><option value="">ไม่มีตำแหน่ง</option>' +
     (legacy ? '<option value="' + unassignedLegacy + '" selected>คงสถานะทีมงานเดิม</option>' : '') +
     (value && !positions.some(position => position.id === value) ? '<option value="' + html(value) + '" selected>ตำแหน่งเดิม</option>' : '') +
@@ -50,15 +50,40 @@ export function installPersonnelPositionHint(form: HTMLFormElement) {
   return update
 }
 
+export function editDepartment(ui: ManagementDialog, saved: (id: string) => Promise<void>, department?: Department) {
+  formDialog(ui, department ? 'แก้ไขแผนก' : 'เพิ่มแผนก', '', '<label class="full">ชื่อแผนก <input name="name" maxlength="80" required placeholder="เช่น ทีมพัฒนาเว็บไซต์" value="' +
+    html(department?.name) + '"></label>', 'บันทึกแผนก', async data => {
+    const result = await ui.api<{ id: string }>('/api/manage/departments', department ? 'PATCH' : 'POST', { ...department, name: data.get('name') })
+    ui.notify('บันทึกแผนกแล้ว')
+    await saved(result.id)
+  })
+}
+
+export function editPosition(ui: ManagementDialog, { departments, resources }: Organization, current: string, saved: (id: string) => Promise<void>, position?: Position) {
+  const form = formDialog(ui, position ? 'แก้ไขตำแหน่งและสิทธิ์' : 'เพิ่มตำแหน่ง', '',
+    '<label>ชื่อตำแหน่ง <input name="name" required maxlength="80" placeholder="เช่น นักออกแบบผลิตภัณฑ์" value="' + html(position?.name) + '"></label>' +
+    '<label>แผนก <select name="departmentId" required>' + departments.map(dept => '<option value="' + html(dept.id) +
+      '"' + (dept.id === current ? ' selected' : '') + '>' + html(dept.name) + '</option>').join('') + '</select></label>' +
+    '<div class="full position-grants"><h3>สิทธิ์ตามหน้าและการทำงาน</h3><p>สิทธิ์ที่เลือกจะมีผลกับทุกบัญชีที่ผูกกับตำแหน่งนี้</p>' +
+    grantTable(resources, 'editor', position?.grants ?? []) + '</div>', 'บันทึกตำแหน่งและสิทธิ์', async data => {
+    const departmentId = String(data.get('departmentId'))
+    await ui.api('/api/manage/positions', position ? 'PATCH' : 'POST', {
+      ...(position && { id: position.id, revision: position.revision }), name: data.get('name'), departmentId, grants: readGrants(data, resources),
+    })
+    ui.notify('บันทึกตำแหน่งและสิทธิ์แล้ว')
+    await saved(departmentId)
+  })
+  enforceGrantView(form)
+}
+
 const personnelExamples: Partial<Record<PersonnelField, string>> = {
   prefix: 'เช่น นาย นาง หรือ นางสาว', nickname: 'เช่น นุ่น', firstName: 'เช่น สมหญิง', lastName: 'เช่น ใจดี',
   phone: 'เช่น 081-234-5678', email: 'เช่น name@example.com', department: 'เช่น ทีมพัฒนาเว็บไซต์',
   position: 'เช่น นักออกแบบผลิตภัณฑ์', school: 'เช่น มหาวิทยาลัยเชียงใหม่', major: 'เช่น วิทยาการคอมพิวเตอร์',
   studentCode: 'เช่น 660123456',
 }
-const workFields = new Set<PersonnelField>(['department', 'position', 'startDate'])
-const requiredMark = (name: PersonnelField) => ' <span aria-hidden="true"' + (workFields.has(name) ? ' data-work-required' : '') + '>*</span>'
-const fieldTitle = (name: PersonnelField, required: boolean) => personnelLabels[name] + (required ? requiredMark(name) : '')
+const fieldTitle = (name: PersonnelField, required: boolean) =>
+  personnelLabels[name] + (required ? ' <span aria-hidden="true">*</span>' : '')
 const textInput = (name: PersonnelField, details: PersonnelDetails | null, required = false, type = 'text', attributes = '') =>
   '<label><span>' + fieldTitle(name, required) + '</span><input type="' + type + '" name="' + name + '" value="' +
   escapeLabel(details?.[name] ?? '') + '"' + (required ? ' required' : '') + (attributes ? ' ' + attributes : '') +
@@ -70,20 +95,9 @@ function selectField(name: PersonnelField, labels: Record<string, string>, value
     Object.entries(labels).map(([key, label]) => '<option value="' + key + '"' + (key === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>'
 }
 
-function organizationField(name: 'department' | 'position', values: string[], selected: string) {
-  const label = personnelLabels[name]
-  const custom = !values.length || !!selected && !values.includes(selected)
-  return '<div class="personnel-organization" data-organization="' + name + '"><label><span>' + fieldTitle(name, true) +
-    '</span><select name="' + name + '" required><option value="">เลือก' + label + '</option>' + values.map(value =>
-      '<option value="' + escapeLabel(value) + '"' + (value === selected ? ' selected' : '') + '>' + escapeLabel(value) + '</option>').join('') +
-    '<option value="" data-custom' + (custom ? ' selected' : '') + '>ระบุ' + label + '</option></select></label><label data-organization-custom' +
-    (custom ? '' : ' hidden') + '><span>ชื่อ' + label + requiredMark(name) + '</span><input name="' + name + 'Custom" maxlength="120" placeholder="' + personnelExamples[name] + '" value="' +
-    escapeLabel(custom ? selected : '') + '"' + (custom ? ' required' : ' disabled') + '></label></div>'
-}
-
 const sectionTitle = (glyph: string, title: string) => '<h3>' + icon(glyph) + '<span>' + title + '</span></h3>'
 
-function editorMarkup(person: PersonnelRecord | null, options: PersonnelOptions, assignmentFields: string, initialType?: PersonnelType) {
+function editorMarkup(person: PersonnelRecord | null, assignmentFields: string, showInternship = false) {
   const details = person?.details ?? null
   const storedPhoto = imageUrl(person?.photoUrl)
   const websitePhoto = imageUrl(person?.websitePhotoUrl)
@@ -100,31 +114,27 @@ function editorMarkup(person: PersonnelRecord | null, options: PersonnelOptions,
     textInput('phone', details, false, 'tel', 'autocomplete="tel" maxlength="32"') +
     textInput('email', details, false, 'email', 'autocomplete="email" maxlength="254"') + '</div></section>' +
     '<section class="personnel-section">' + sectionTitle('personnel-work', 'ข้อมูลการทำงาน') + '<div class="fields">' +
-    '<label><span>รหัสบุคลากร</span><input id="personnel-code" readonly value="' + escapeLabel(person?.code ?? '') +
-    '" placeholder="ระบบจะสร้างเมื่อบันทึก"' + (person?.code ? ' lang="en"' : '') + '></label>' +
-    selectField('type', personnelTypes, details?.type ?? initialType ?? '') + organizationField('department', options.departments, details?.department ?? '') +
-    organizationField('position', options.positions, details?.position ?? '') + textInput('startDate', details, true, 'date') +
+    assignmentFields + textInput('startDate', details, false, 'date') +
     selectField('status', personnelStatuses, details?.status ?? 'active') + '</div></section>' +
-    '<div class="personnel-internship" data-internship><div class="personnel-internship-inner"><fieldset class="personnel-section">' +
-    sectionTitle('personnel-study', 'ข้อมูลนักศึกษาฝึกงาน') + '<div class="fields">' +
-    textInput('school', details, true, 'text', 'maxlength="180"') + textInput('major', details, true, 'text', 'maxlength="180"') +
-    textInput('studentCode', details, true, 'text', 'maxlength="60"') + textInput('endDate', details, true, 'date') +
-    '</div></fieldset></div></div>' + assignmentFields + '</div><div class="form-error" role="alert"></div><div class="dialog-actions">' +
+    '<details class="personnel-section"' + (showInternship || details?.school || details?.major || details?.studentCode || details?.endDate ? ' open' : '') +
+    '><summary>ข้อมูลฝึกงาน</summary><div class="fields">' +
+    textInput('school', details, false, 'text', 'maxlength="180"') + textInput('major', details, false, 'text', 'maxlength="180"') +
+    textInput('studentCode', details, false, 'text', 'maxlength="60"') + textInput('endDate', details, false, 'date') +
+    '</div></details>' + '</div><div class="form-error" role="alert"></div><div class="dialog-actions">' +
     actionButton('personnel-cancel', 'ยกเลิก', { attributes: 'data-personnel-cancel' }) +
     actionButton('personnel-save', 'บันทึกข้อมูล', { type: 'submit', className: 'primary' }) + '</div></form>'
 }
 
-export async function renderPersonnelEditor({ outlet, api, id, active, cancel, saved, assignment, initialType }: PersonnelEditor) {
+export async function renderPersonnelEditor({ outlet, api, id, active, cancel, saved, assignment, showInternship }: PersonnelEditor) {
   const base = '/api/records/Person'
   const path = base + (id ? '/' + encodeURIComponent(id) : '') + '?personnel=1'
   outlet.innerHTML = '<div class="message" role="status">กำลังเตรียมฟอร์มบุคลากร…</div>' +
     '<div class="fields profile-skeleton" aria-hidden="true">' + '<span class="skeleton"></span>'.repeat(8) + '</div>'
-  let options: PersonnelOptions
   let record: PersonnelRecord | null
   let organization: Organization | null
   try {
-    [options, record, organization] = await Promise.all([
-      api<PersonnelOptions>(base + '?personnel=options'), id ? api<PersonnelRecord>(path) : Promise.resolve(null),
+    [record, organization] = await Promise.all([
+      id ? api<PersonnelRecord>(path) : Promise.resolve(null),
       assignment ? api<Organization>(organizationPath) : Promise.resolve(null),
     ])
   } catch (error) {
@@ -137,53 +147,20 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
     return
   }
   if (!active()) return
-  const assignmentFields = organization ? '<section class="personnel-section">' + sectionTitle('accounts', 'สิทธิ์บัญชีหลังบ้าน') +
-    '<div class="fields">' + personnelPositionField(organization) + (assignment?.linkAccount ? personnelAccountField() : '') + '</div></section>' : ''
-  outlet.innerHTML = editorMarkup(record, options, assignmentFields, initialType)
+  const assignmentFields = organization ? personnelPositionField(organization) +
+    (assignment?.linkAccount ? personnelAccountField() : '') : ''
+  outlet.innerHTML = editorMarkup(record, assignmentFields, showInternship)
   const form = element<HTMLFormElement>('form', outlet)
   const submit = element<HTMLButtonElement>('button[type=submit]', form)
   const cancelButton = element<HTMLButtonElement>('[data-personnel-cancel]', form)
   const closeButton = form.closest('dialog')?.querySelector<HTMLButtonElement>('.x')
   const feedback = element('.form-error', form)
   const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement
-  const type = field('type')
-  const internship = element('[data-internship]', form)
-  const internshipFields = element<HTMLFieldSetElement>('fieldset', internship)
-  const toggleInternship = () => {
-    const on = type.value === 'intern'
-    internship.toggleAttribute('data-active', on)
-    internship.setAttribute('aria-hidden', String(!on))
-    internship.inert = !on
-    internshipFields.disabled = !on
-  }
-  type.addEventListener('change', toggleInternship)
-  toggleInternship()
   const startDate = field('startDate') as HTMLInputElement
   const endDate = field('endDate') as HTMLInputElement
   const constrainEndDate = () => { endDate.min = startDate.value }
   startDate.addEventListener('input', constrainEndDate)
   constrainEndDate()
-  const syncWorkFields = [() => {
-    startDate.required = needsWorkDetails(type.value)
-    for (const mark of form.querySelectorAll<HTMLElement>('[data-work-required]')) mark.hidden = !startDate.required
-  }]
-  for (const group of form.querySelectorAll<HTMLElement>('[data-organization]')) {
-    const select = element<HTMLSelectElement>('select', group)
-    const custom = element('[data-organization-custom]', group)
-    const input = element<HTMLInputElement>('input', custom)
-    const sync = () => {
-      const on = !!select.selectedOptions[0]?.hasAttribute('data-custom')
-      custom.hidden = !on
-      input.disabled = !on
-      input.required = on && needsWorkDetails(type.value)
-      select.required = !on && needsWorkDetails(type.value)
-    }
-    select.addEventListener('change', sync)
-    syncWorkFields.push(sync)
-  }
-  const updateWorkFields = () => syncWorkFields.forEach(sync => sync())
-  type.addEventListener('change', updateWorkFields)
-  updateWorkFields()
   installFilePickers(form)
   installPersonnelPositionHint(form)
   cancelButton.onclick = cancel
@@ -195,14 +172,11 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
     if (submit.disabled) return
     feedback.textContent = ''
     const data = Object.fromEntries(new FormData(form))
-    for (const name of ['department', 'position']) {
-      if (typeof data[name + 'Custom'] === 'string') data[name] = data[name + 'Custom']
-    }
     let details: PersonnelDetails
     try { details = validatePersonnel(data) }
     catch (error) {
       feedback.textContent = messageOf(error)
-      if (error instanceof PersonnelValidationError) (Object.hasOwn(data, error.field + 'Custom') ? field(error.field + 'Custom') : field(error.field))?.focus()
+      if (error instanceof PersonnelValidationError) field(error.field)?.focus()
       return
     }
     const picked = data.profilePhoto
@@ -253,36 +227,7 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
   let directory: Organization | undefined
   let selected = ''
 
-  function departmentForm(department?: Department) {
-    formDialog(ui, department ? 'แก้ไขแผนก' : 'เพิ่มแผนก', '', '<label class="full">ชื่อแผนก <input name="name" maxlength="80" required placeholder="เช่น ทีมพัฒนาเว็บไซต์" value="' +
-      html(department?.name) + '"></label>', 'บันทึกแผนก', async data => {
-      const saved = await ui.api<{ id: string }>('/api/manage/departments', department ? 'PATCH' : 'POST', { ...department, name: data.get('name') })
-      selected = saved.id
-      ui.notify('บันทึกแผนกแล้ว')
-      await load()
-    })
-  }
-
-  function positionForm(department: Department, position?: Position) {
-    if (!directory) return
-    const { departments, resources } = directory
-    const current = position?.departmentId ?? department.id
-    const form = formDialog(ui, position ? 'แก้ไขตำแหน่งและสิทธิ์' : 'เพิ่มตำแหน่ง', department.name,
-      '<label>ชื่อที่ใช้ในแผนก <input name="name" required maxlength="80" placeholder="เช่น นักออกแบบผลิตภัณฑ์" value="' + html(position?.name) + '"></label>' +
-      '<label>แผนก <select name="departmentId" required>' + departments.map(dept => '<option value="' + html(dept.id) +
-        '"' + (dept.id === current ? ' selected' : '') + '>' + html(dept.name) + '</option>').join('') + '</select></label>' +
-      '<div class="full position-grants"><h3>สิทธิ์ตามหน้าและการทำงาน</h3><p>สิทธิ์ที่เลือกจะมีผลกับทุกบัญชีที่ผูกกับตำแหน่งนี้</p>' +
-      grantTable(resources, 'editor', position?.grants ?? []) + '</div>', 'บันทึกตำแหน่งและสิทธิ์', async data => {
-        const departmentId = String(data.get('departmentId'))
-        await ui.api('/api/manage/positions', position ? 'PATCH' : 'POST', {
-          ...(position && { id: position.id, revision: position.revision }), name: data.get('name'), departmentId, grants: readGrants(data, resources),
-        })
-        selected = departmentId
-        ui.notify('บันทึกตำแหน่งและสิทธิ์แล้ว')
-        await load()
-      })
-    enforceGrantView(form)
-  }
+  const selectSaved = async (id: string) => { selected = id; await load() }
 
   function remove(kind: 'departments' | 'positions', row: Department) {
     const label = kind === 'departments' ? 'แผนก' : 'ตำแหน่ง'
@@ -319,10 +264,11 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
       draw()
       element('[data-department]', outlet).focus()
     }
-    element<HTMLButtonElement>('[data-edit-department]', outlet).onclick = () => departmentForm(department)
+    const editJob = (position?: Position) => editPosition(ui, directory!, position?.departmentId ?? department.id, selectSaved, position)
+    element<HTMLButtonElement>('[data-edit-department]', outlet).onclick = () => editDepartment(ui, selectSaved, department)
     element<HTMLButtonElement>('[data-remove-department]', outlet).onclick = () => remove('departments', department)
-    element<HTMLButtonElement>('[data-add-position]', outlet).onclick = () => positionForm(department)
-    for (const button of outlet.querySelectorAll<HTMLButtonElement>('[data-edit-position]')) button.onclick = () => positionForm(department, rows[Number(button.dataset.editPosition)])
+    element<HTMLButtonElement>('[data-add-position]', outlet).onclick = () => editJob()
+    for (const button of outlet.querySelectorAll<HTMLButtonElement>('[data-edit-position]')) button.onclick = () => editJob(rows[Number(button.dataset.editPosition)])
     for (const button of outlet.querySelectorAll<HTMLButtonElement>('[data-remove-position]')) button.onclick = () => remove('positions', rows[Number(button.dataset.removePosition)])
   }
 
@@ -343,7 +289,7 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
     } finally { outlet.setAttribute('aria-busy', 'false') }
   }
 
-  addDepartment.onclick = () => departmentForm()
+  addDepartment.onclick = () => editDepartment(ui, selectSaved)
   await load()
 }
 

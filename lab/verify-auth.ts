@@ -576,9 +576,9 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     const details = { firstName: 'Design', lastName: 'Lead', type: 'employee', department: 'Design', position: 'Lead', startDate: '2026-01-01', status: 'active' }
     const submission = { submissionId: 'aa809d87-12fd-4f14-be12-717d6431be2d', details, positionId: position.id, accountEmail: applicant }
     const created = await admin.call(personnelForm, 'POST', submission, 201)
-    const personPath = path + '/' + created.code.slice(3).toLowerCase()
+    const personPath = path + '/' + created.id
     const person = await admin.call(personPath)
-    assert.equal(person.personnelCode, created.code)
+    assert.equal(Object.hasOwn(person, 'personnelCode'), false)
     assert.equal(person.positionLabel, 'Product Design / Lead')
     assert.equal(person.isStaff, true)
     assert.equal(person.title, 'Lead')
@@ -607,9 +607,9 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     await emailMember.call(path + '/' + person.id, 'PATCH', { positionId: null }, 403)
     await emailMember.call(path + '/' + person.id, 'PATCH', { accountEmail: null }, 403)
     const saved = await emailMember.call(personPath + '?personnel=1', 'PATCH', { details: { ...details, position: 'Design Lead' } })
-    assert.equal(saved.details.position, 'Design Lead')
+    assert.equal(saved.details.position, '')
     const afterEdit = await admin.call(personPath)
-    assert.equal(afterEdit.title, 'Design Lead')
+    assert.equal(afterEdit.title, 'Lead')
     assert.equal(afterEdit.positionLabel, 'Product Design / Lead')
     assert.equal(afterEdit.accountEmail, applicant)
 

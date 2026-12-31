@@ -4,11 +4,11 @@ import type { CatalogField } from './ui/contracts.ts'
 const modelInfo: Record<string, [label: string, group: string, description: string, title: string, columns: string[]]> = {
   CompanyProfile: ['ข้อมูลบริษัท', 'เว็บไซต์', 'ชื่อ คำแนะนำ โลโก้ และช่องทางติดต่อ', 'name', ['name', 'headline', 'contactEmail']],
   WebsiteContent: ['เนื้อหาเว็บไซต์', 'เว็บไซต์', 'ข้อความไทยและอังกฤษ สื่อ และการตั้งค่าตัวอักษรตามคีย์', 'key', ['key', 'th', 'en']],
-  Person: ['บุคลากร', 'เว็บไซต์', 'จัดการรูป ประเภทบุคลากร ประวัติ และสถานะการปฏิบัติหน้าที่', 'displayName', ['displayName', 'personnelType', 'positionId', 'slug']],
-  Project: ['ผลงาน', 'เว็บไซต์', 'โครงการ เนื้อหา ภาพปก และสถานะเผยแพร่', 'title', ['title', 'slug', 'publishedAt']],
+  Person: ['บุคลากร', 'เว็บไซต์', 'จัดการโปรไฟล์ ตำแหน่ง แผนก และสถานะการปฏิบัติหน้าที่', 'displayName', ['displayName', 'positionId']],
+  Project: ['ผลงาน', 'เว็บไซต์', 'จัดการรายละเอียด ภาพปก อัลบั้ม และการเผยแพร่', 'title', ['title', 'slug', 'publishedAt', 'featured']],
   ProjectImage: ['รูปผลงาน', 'เว็บไซต์', 'ไฟล์ภาพของผลงานหรือรหัสอ้างอิง Resource', 'id', ['id', 'projectId', 'resourceFileId']],
   ProjectContributor: ['ผู้ร่วมโครงการ', 'เว็บไซต์', 'เชื่อมผลงานกับบุคลากรและระบุหน้าที่', 'role', ['projectId', 'personId', 'role']],
-  Partner: ['พันธมิตร', 'เว็บไซต์', 'รายชื่อ โลโก้ และเว็บไซต์ขององค์กรพันธมิตร', 'name', ['name', 'websiteUrl', 'publishedAt']],
+  Partner: ['พันธมิตร', 'เว็บไซต์', 'จัดการข้อมูลพันธมิตรทั้งนิติบุคคลและบุคคลธรรมดา', 'name', ['name', 'kind', 'websiteUrl', 'publishedAt']],
   Service: ['บริการ', 'เว็บไซต์', 'ข้อมูลบริการ ลิงก์ และไอคอนประกอบ', 'name', ['name', 'icon', 'publishedAt']],
   NetworkNode: ['จุดในโครงข่าย', 'เว็บไซต์', 'องค์กร ทีม หรือระบบที่ปรากฏเป็นจุดบนแผนผังหน้าเว็บไซต์', 'name', ['name', 'websiteUrl', 'publishedAt']],
   NetworkEdge: ['เส้นเชื่อมโครงข่าย', 'เว็บไซต์', 'ระบุว่าจุดต้นทางเชื่อมกับจุดปลายทางอย่างไร เช่น ส่งต่องาน หรือเชื่อมต่อข้อมูล', 'label', ['sourceId', 'targetId', 'label']],
@@ -26,12 +26,12 @@ const modelInfo: Record<string, [label: string, group: string, description: stri
 
 export type Model = ReturnType<typeof createCatalog>[number]
 const labels: Record<string, string> = {
-  id: 'รหัสรายการ', recordCode: 'รหัสรายการ', key: 'คีย์ประจำรายการ', name: 'ชื่อ', slug: 'ชื่อย่อใน URL', headline: 'หัวเรื่อง', headlineAccent: 'คำเน้นในหัวเรื่อง',
+  id: 'รหัสรายการ', recordCode: 'รหัสรายการ', key: 'คีย์ประจำรายการ', name: 'ชื่อ', slug: 'กำหนด URL เนื้อหา', headline: 'หัวเรื่อง', headlineAccent: 'คำเน้นในหัวเรื่อง',
   summary: 'สรุปย่อ', description: 'รายละเอียด', logoUrl: 'URL โลโก้', logoData: 'ข้อมูลไฟล์โลโก้', logoAlt: 'คำอธิบายโลโก้',
   contactEmail: 'อีเมลติดต่อ', contactPhone: 'เบอร์โทร', contactAddress: 'ที่อยู่', contactUrl: 'URL ติดต่อ', english: 'ข้อมูลภาษาอังกฤษ (JSON)',
   th: 'ข้อความภาษาไทย', en: 'ข้อความภาษาอังกฤษ', filename: 'ชื่อไฟล์', mime: 'ชนิดไฟล์ (MIME)', data: 'ข้อมูลไฟล์',
-  typography: 'รูปแบบตัวอักษร (JSON)', displayName: 'ชื่อที่แสดง', title: 'ชื่อเรื่อง', biography: 'ประวัติ', photoUrl: 'URL รูปถ่าย',
-  photoAlt: 'คำอธิบายรูป', positionId: 'ตำแหน่งหลังบ้าน', displayOrder: 'ลำดับแสดง', publishedAt: 'วันเผยแพร่', coverUrl: 'URL ภาพปก',
+  typography: 'รูปแบบตัวอักษร (JSON)', displayName: 'ชื่อที่แสดง', title: 'ชื่อเรื่อง', biography: 'ประวัติ', photoUrl: 'ลิงก์รูปโปรไฟล์บนเว็บไซต์',
+  photoAlt: 'คำอธิบายรูป', positionId: 'ตำแหน่ง', displayOrder: 'ลำดับแสดง', publishedAt: 'เผยแพร่บนเว็บไซต์', coverUrl: 'ลิงก์ภาพปก',
   coverAlt: 'คำอธิบายภาพปก', contentBlocks: 'บล็อกเนื้อหา (JSON)', projectUrl: 'URL ผลงาน', featured: 'ผลงานเด่น',
   projectId: 'ผลงาน', personId: 'บุคลากร', role: 'หน้าที่ (ไทย)', roleEn: 'หน้าที่ (อังกฤษ)', resourceFileId: 'รหัสไฟล์ Resource',
   startsOn: 'วันเริ่ม', endsOn: 'วันสิ้นสุด', cohortId: 'รุ่นฝึกงาน', websiteUrl: 'URL เว็บไซต์', icon: 'ไอคอน',
@@ -44,6 +44,7 @@ const labels: Record<string, string> = {
   note: 'บันทึก', published: 'เผยแพร่', report: 'รายงาน (JSON)', history: 'ประวัติ (JSON)', reviewSha: 'รหัส commit ที่ตรวจ',
   reviewedAt: 'วันที่ตรวจ', category: 'หมวด', author: 'ผู้เขียน', prompt: 'พรอมต์', result: 'ผลลัพธ์', resultUrl: 'URL ผลลัพธ์',
   imageAlt: 'คำอธิบายภาพ', image: 'ข้อมูลภาพ', donation: 'ข้อมูลสนับสนุน (JSON)', reviewNote: 'บันทึกการพิจารณา',
+  kind: 'ประเภทพันธมิตร',
 }
 const privateFields = new Set(['passwordHash', 'tokenHash', 'personnelDetails', 'profilePhoto'])
 const managed = new Set([...privateFields, 'updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'root', 'statusChangedAt', 'resourceImage', 'profilePhotoUpdatedAt',
@@ -53,6 +54,7 @@ const enumValues: Partial<Record<string, string[]>> = {
   ServiceIcon: ['web', 'systems', 'integration', 'support'],
   AiExpressSoftwareStatus: ['pending', 'reviewing', 'reviewed', 'risk'],
   AiExpressPromptStatus: ['pending', 'approved', 'rejected'],
+  PartnerKind: ['organization', 'individual'],
 }
 
 export const statuses = {
@@ -84,7 +86,8 @@ export function createCatalog(models: readonly DMMF.Model[], source: string) {
         if (name === 'PasswordChallenge' && field.name === 'purpose') choices = ['invite', 'reset']
         let fieldLabel = labels[field.name]
         if (!fieldLabel) throw new Error('ขาดคำอธิบายช่อง ' + name + '.' + field.name)
-        if (name === 'Person' && field.name === 'title') fieldLabel = 'ข้อความตำแหน่งบนหน้าเว็บ'
+        if (name === 'Person' && field.name === 'title') fieldLabel = 'ตำแหน่งบนเว็บไซต์'
+        if (name === 'Person' && field.name === 'slug') fieldLabel = 'ที่อยู่หน้าโปรไฟล์'
         if (name === 'InternshipCohort' && field.isId) fieldLabel = 'รหัสอ้างอิงในระบบ'
         return {
           name: field.name, label: fieldLabel,

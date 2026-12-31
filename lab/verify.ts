@@ -132,7 +132,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     ['ProjectContributor', () => ({ projectId: ids.Project, personId: ids.Person }), { role: 'ออกแบบ' }],
     ['InternshipCohort', () => ({ slug: 'test-cohort', name: 'รุ่นทดสอบ', startsOn: clock }), { endsOn: later, logoUrl: 'https://images.example.test/cohort.png', logoAlt: 'โลโก้รุ่น' }],
     ['InternshipCohortMember', () => ({ cohortId: ids.InternshipCohort, personId: ids.Person }), { roleEn: 'Intern' }],
-    ['Partner', () => ({ name: 'พันธมิตร' }), { websiteUrl: 'https://partner.example.test' }],
+    ['Partner', () => ({ name: 'พันธมิตร', kind: 'organization' }), { websiteUrl: 'https://partner.example.test', kind: 'individual' }],
     ['Service', () => ({ name: 'บริการ' }), { icon: 'support' }],
     ['NetworkNode', () => ({ name: 'ระบบ A' }), { description: 'จุดต้นทาง' }],
     ['NetworkEdge', () => ({ sourceId: ids.NetworkNode, targetId: ids.otherNode }), { label: 'ส่งงาน' }],
@@ -250,41 +250,43 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     const details = {
       prefix: 'นางสาว', firstName: 'บุคลากร', lastName: 'ทดสอบ', nickname: 'ทีม', birthDate: '2001-02-28',
       phone: '+66 81 234 5678', email: 'personnel-fixture@example.test', type: 'employee', department: 'เนื้อหา',
-      position: 'บรรณาธิการ', startDate: '2026-06-01', status: 'active', endDate: 'unused',
+      position: 'บรรณาธิการ', startDate: '2026-06-01', status: 'active',
     }
     const image = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#253d6a' } }).png().toBuffer()
     const request = { submissionId: 'de18a1cd-49b5-42d7-8cf4-88dc50ded551', details, profilePhoto: image.toString('base64') }
-    for (const invalid of [{ firstName: '' }, { birthDate: '2001-02-29' }, { phone: 'abc' }, { email: 'wrong' }, { startDate: '2026-06-31' }, { type: 'intern' }]) {
+    for (const invalid of [{ firstName: '' }, { birthDate: '2001-02-29' }, { phone: 'abc' }, { email: 'wrong' }, { startDate: '2026-06-31' }, { endDate: '2026-05-31' }]) {
       await req(form, 'POST', { ...request, details: { ...details, ...invalid } }, 422)
     }
     await req(form, 'POST', { ...request, profilePhoto: Buffer.from('invalid photo').toString('base64') }, 422)
     const before = (await req(base)).out.total
     const [first, second] = await Promise.all([req(form, 'POST', request, 201), req(form, 'POST', request, 201)])
     assert.deepEqual(first.out, second.out)
-    assert.match(first.out.code, /^ME-[A-F0-9]{24}$/)
+    assert.match(first.out.id, /^[a-f0-9]{24}$/)
+    assert.ok(!('code' in first.out) && !('type' in first.out.details))
     assert.ok(!('endDate' in first.out.details))
     assert.equal((await req(base)).out.total, before + 1)
-    const id = first.out.code.slice(3).toLowerCase()
-    assert.equal(first.out.id, id)
+    const id = first.out.id
     const path = records('Person', id)
     const publicRow = (await req(path)).out
     assert.equal(publicRow.displayName, 'บุคลากร ทดสอบ')
     assert.equal(publicRow.profileAvatarUrl, first.out.photoUrl)
-    assert.equal(publicRow.personnelType, 'employee')
+    assert.equal(publicRow.positionName, 'บรรณาธิการ')
+    assert.equal(publicRow.departmentName, 'เนื้อหา')
+    assert.ok(!('personnelType' in publicRow) && !('personnelCode' in publicRow))
     assert.ok(!('personnelDetails' in publicRow) && !('profilePhoto' in publicRow) && !('email' in publicRow))
     const photo = await fetch(server.url + first.out.photoUrl, { headers: { cookie: cookie! } })
     assert.equal(photo.status, 200)
     assert.equal(photo.headers.get('Content-Type'), 'image/webp')
     assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format, 'webp')
-    const intern = { ...details, type: 'intern', school: 'สถานศึกษาทดสอบ', major: 'ออกแบบ', studentCode: 'ST-1', endDate: '2026-06-30' }
+    const intern = { ...details, school: 'สถานศึกษาทดสอบ', major: 'ออกแบบ', studentCode: 'ST-1', endDate: '2026-06-30' }
     await req(path + '?personnel=1', 'PATCH', { details: { ...intern, endDate: '2026-05-31' } }, 422)
     const changed = (await req(path + '?personnel=1', 'PATCH', { details: intern, profilePhoto: null })).out
-    assert.equal(changed.code, first.out.code)
+    assert.equal(changed.id, id)
     assert.equal(changed.details.school, intern.school)
     assert.equal(changed.photoUrl, null)
-    const contributor = { ...details, type: 'contributor', department: '', position: '', startDate: '' }
+    const contributor = { ...details, department: '', position: '', startDate: '' }
     await req(path + '?personnel=1', 'PATCH', { details: contributor })
-    assert.equal((await req(path)).out.personnelType, 'contributor')
+    assert.equal((await req(path)).out.positionName, 'บรรณาธิการ')
     await req(first.out.photoUrl, 'GET', undefined, 404)
     cookie = (await req('/api/session', 'POST', { role: 'viewer' })).cookie
     await req(base + '?personnel=options', 'GET', undefined, 403)
@@ -399,6 +401,36 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     await req('/api/examples', 'POST', {})
     assert.equal((await req(records('AiExpressPrompt'))).out.total, 1)
     assert.equal((await req('/api/overview')).out.applications, 1)
+    assert.equal((await req(records('Partner') + '?q=สตูดิโอสมมติ')).out.total, 1)
+    assert.ok((await req(records('Project') + '?q=demo-workspace-portal')).out.rows[0].projectImageIds.length === 2)
+  })
+  await t.test('Project album writes cover and images without losing legacy content', async () => {
+    const legacy = { type: 'text', text: 'ข้อความเดิม', text_en: 'Original text' }
+    const image = (await sharp({ create: { width: 64, height: 64, channels: 3, background: '#253d6a' } }).png().toBuffer()).toString('base64')
+    const project = (await req(records('Project'), 'POST', {
+      slug: 'album-check', title: 'Album check', contentBlocks: [legacy], albumFiles: [image, image],
+    }, 201)).out
+    const path = records('Project', project.id)
+    assert.equal(project.projectImageIds.length, 2)
+    assert.deepEqual(project.contentBlocks[0], legacy)
+    const first = project.projectImageIds[0]
+    const second = project.projectImageIds[1]
+    const file = await fetch(server.url + records('ProjectImage', first) + '/files/data', { headers: { cookie: cookie! } })
+    assert.equal(file.headers.get('Content-Type'), 'image/webp')
+    await file.arrayBuffer()
+    await req(path, 'PATCH', { coverUrl: '/api/public/project-images/' + first })
+    await req(path, 'PATCH', { title: 'Do not persist', removeAlbumImages: [first] }, 422)
+    await req(path, 'PATCH', { featured: true, albumFiles: [Buffer.from('not image').toString('base64')] }, 422)
+    const saved = (await req(path, 'PATCH', { removeAlbumImages: [second], featured: true })).out
+    assert.deepEqual(saved.projectImageIds, [first])
+    assert.equal(saved.contentBlocks.length, 2)
+    assert.equal(saved.title, 'Album check')
+    assert.equal(saved.featured, true)
+    cookie = (await req('/api/session', 'POST', { role: 'viewer' })).cookie
+    await req(path, 'PATCH', { removeAlbumImages: [first] }, 403)
+    cookie = (await req('/api/session', 'POST', { role: 'admin' })).cookie
+    await req(path, 'PATCH', { coverUrl: null, removeAlbumImages: [first] })
+    await req(path, 'DELETE', undefined, 204)
   })
 })
 

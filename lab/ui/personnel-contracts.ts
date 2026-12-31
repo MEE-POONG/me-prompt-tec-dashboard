@@ -1,26 +1,18 @@
-export const personnelTypes = {
-  employee: 'พนักงาน', intern: 'นักศึกษาฝึกงาน', contributor: 'ผู้ร่วมโปรเจกต์', advisor: 'ที่ปรึกษา', partner: 'พันธมิตร',
-} as const
-export type PersonnelType = keyof typeof personnelTypes
-export function isPersonnelType(value: unknown): value is PersonnelType {
-  return typeof value === 'string' && Object.hasOwn(personnelTypes, value)
-}
-export const needsWorkDetails = (type: string) => type === 'employee' || type === 'intern'
 export const personnelStatuses = { active: 'ปฏิบัติงาน', inactive: 'พ้นสภาพ' } as const
 export const personnelLabels = {
   prefix: 'คำนำหน้าชื่อ', firstName: 'ชื่อ', lastName: 'นามสกุล', nickname: 'ชื่อเล่น', birthDate: 'วันเกิด',
-  phone: 'เบอร์โทรศัพท์', email: 'อีเมล', type: 'ประเภทบุคลากร', department: 'แผนก', position: 'ตำแหน่ง',
+  phone: 'เบอร์โทรศัพท์', email: 'อีเมล', department: 'แผนก', position: 'ตำแหน่ง',
   startDate: 'วันที่เริ่มงาน', status: 'สถานะการทำงาน', school: 'สถานศึกษา', major: 'สาขาวิชา',
   studentCode: 'รหัสนักศึกษา', endDate: 'วันที่สิ้นสุดการฝึกงาน',
 } as const
 export type PersonnelField = keyof typeof personnelLabels
 export type PersonnelDetails = {
   prefix: string; firstName: string; lastName: string; nickname: string; birthDate: string; phone: string; email: string
-  type: PersonnelType; department: string; position: string; startDate: string; status: keyof typeof personnelStatuses
+  department: string; position: string; startDate: string; status: keyof typeof personnelStatuses
   school?: string; major?: string; studentCode?: string; endDate?: string
 }
 export type PersonnelOptions = { departments: string[]; positions: string[] }
-export type PersonnelRecord = { id: string; code: string; details: PersonnelDetails | null; photoUrl: string | null; websitePhotoUrl: string | null }
+export type PersonnelRecord = { id: string; details: PersonnelDetails | null; photoUrl: string | null; websitePhotoUrl: string | null }
 
 export class PersonnelValidationError extends Error {
   readonly field: PersonnelField
@@ -63,20 +55,19 @@ export function validatePersonnel(source: unknown): PersonnelDetails {
   if (phone && (!/^\+?[0-9 ()-]+$/.test(phone) || phoneDigits.length < 7 || phoneDigits.length > 15)) invalid('phone', 'รูปแบบหมายเลขไม่ถูกต้อง')
   const email = text('email', false, 254)
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) invalid('email', 'รูปแบบอีเมลไม่ถูกต้อง')
-  const type = text('type', true)
-  if (!isPersonnelType(type)) return invalid('type', 'เลือกประเภทจากรายการ')
-  const department = text('department', needsWorkDetails(type))
-  const position = text('position', needsWorkDetails(type))
-  const startDate = date('startDate', needsWorkDetails(type))
+  const department = text('department')
+  const position = text('position')
+  const startDate = date('startDate')
   const status = text('status', true)
   if (status !== 'active' && status !== 'inactive') return invalid('status', 'เลือกสถานะจากรายการ')
-  const details: PersonnelDetails = { prefix, firstName, lastName, nickname, birthDate, phone, email, type, department, position, startDate, status }
-  if (type === 'intern') {
-    details.school = text('school', true, 180)
-    details.major = text('major', true, 180)
-    details.studentCode = text('studentCode', true, 60)
-    details.endDate = date('endDate', true)
-    if (details.endDate < startDate) invalid('endDate', 'ต้องไม่น้อยกว่าวันที่เริ่มงาน')
+  const details: PersonnelDetails = { prefix, firstName, lastName, nickname, birthDate, phone, email, department, position, startDate, status }
+  const school = text('school', false, 180)
+  const major = text('major', false, 180)
+  const studentCode = text('studentCode', false, 60)
+  const endDate = date('endDate')
+  if (startDate && endDate && endDate < startDate) invalid('endDate', 'ต้องไม่น้อยกว่าวันที่เริ่มงาน')
+  if (school || major || studentCode || endDate) {
+    Object.assign(details, { school, major, studentCode, endDate })
   }
   return details
 }

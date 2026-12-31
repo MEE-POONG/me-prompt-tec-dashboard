@@ -155,6 +155,7 @@ export async function startDatabase({ persistent = false, connectionUrl, sharedA
     if (aiExpressClient !== client) await requireReplicaSet(aiExpressClient, 'AI_EXPRESS_MONGODB_URL')
     return {
       client, authClient, aiExpressClient, websiteMode: Boolean(websiteUrl), sharedAccounts,
+      ephemeral: !persistent && !connectionUrl && !websiteUrl,
       models: Prisma.dmmf.datamodel.models.filter(model => !model.name.startsWith('Backoffice')), source, url, stop: dispose,
     }
   } catch (error) {

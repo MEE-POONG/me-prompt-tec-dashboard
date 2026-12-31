@@ -5,7 +5,7 @@ import { validateGrants } from './permissions.ts'
 import { rasterMime } from './resource-images.ts'
 import { maxFileBase64Length, maxFileBytes, type RecordData } from './ui/contracts.ts'
 import type { PermissionResource } from './ui/management-contracts.ts'
-import { isPersonnelType, validatePersonnel, type PersonnelDetails, type PersonnelOptions, type PersonnelRecord } from './ui/personnel-contracts.ts'
+import { validatePersonnel, type PersonnelDetails, type PersonnelOptions, type PersonnelRecord } from './ui/personnel-contracts.ts'
 
 const object = (value: unknown): RecordData | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as RecordData : undefined
@@ -18,19 +18,15 @@ class PersonnelError extends Error {
 }
 
 export const profilePhotoPath = (id: string) => '/api/records/Person/' + encodeURIComponent(id) + '/files/profilePhoto'
-export const personnelCode = (id: string) => 'ME-' + id.toUpperCase()
-
-const personnelRecord = (row: RecordData): PersonnelRecord => ({
-  id: String(row.id),
-  code: personnelCode(String(row.id)),
-  details: (object(row.personnelDetails)?.details as PersonnelDetails | undefined) ?? null,
-  photoUrl: row.profilePhotoUpdatedAt ? profilePhotoPath(String(row.id)) : null,
-  websitePhotoUrl: typeof row.photoUrl === 'string' ? row.photoUrl : null,
-})
-
-export function personnelType(details: unknown) {
-  const type = object(object(details)?.details)?.type
-  return isPersonnelType(type) ? type : null
+function personnelRecord(row: RecordData): PersonnelRecord {
+  const stored = object(object(row.personnelDetails)?.details)
+  const { type: _legacyType, ...details } = stored ?? {}
+  return {
+    id: String(row.id),
+    details: stored ? details as PersonnelDetails : null,
+    photoUrl: row.profilePhotoUpdatedAt ? profilePhotoPath(String(row.id)) : null,
+    websitePhotoUrl: typeof row.photoUrl === 'string' ? row.photoUrl : null,
+  }
 }
 
 async function preparePortrait(value: unknown) {
@@ -98,7 +94,10 @@ export async function savePersonnel({ db, people, actor, id, input, accountEmail
           id: recordId, slug: 'person-' + recordId, displayName: profileName(details), title: details.position,
           personnelDetails: { details, submission, actor }, ...photo,
         }
-        if (body && Object.hasOwn(body, 'positionId')) data.positionId = body.positionId
+        if (body && Object.hasOwn(body, 'positionId')) {
+          data.positionId = body.positionId
+          if (body.positionId) { details.department = ''; details.position = '' }
+        }
         await applyPosition(tx, data)
         const row = await people(tx).create({ select: staffSelect, data })
         if (accountEmail) await linkPersonnel(tx, recordId, accountEmail)
@@ -118,9 +117,10 @@ export async function savePersonnel({ db, people, actor, id, input, accountEmail
     if (!previous) throw new PersonnelError(404, 'ไม่พบบุคลากร')
     const saved = object(previous.personnelDetails)
     const priorDetails = saved?.details as PersonnelDetails | undefined
+    details.department = priorDetails?.department ?? ''
+    details.position = priorDetails?.position ?? ''
     const row = await delegate.update({ where, select: staffSelect, data: {
       ...(priorDetails && previous.displayName === profileName(priorDetails) && { displayName: profileName(details) }),
-      ...(priorDetails && previous.title === priorDetails.position && { title: details.position }),
       personnelDetails: { ...saved, details }, ...photo,
     } })
     return personnelRecord(row)
@@ -206,6 +206,7 @@ export async function writeOrganization(db: DatabaseClient, resources: Permissio
       if (!(await store.updateMany({ where, data: { ...data, revision: { increment: 1 } } })).count) {
         return fail(409, 'ข้อมูลถูกเปลี่ยนแล้ว กรุณาโหลดรายการอีกครั้ง')
       }
+      if (position && current?.name !== name) await tx.person.updateMany({ where: { positionId: id }, data: { title: name } })
       return { id }
     })
   } catch (error) {
@@ -250,7 +251,15 @@ export async function applyPosition(tx: DatabaseTransaction, data: RecordData, c
     if (!position || !(await tx.backofficePosition.updateMany({ where: { id }, data: { linkRevision: { increment: 1 } } })).count) {
       return fail(422, 'ไม่พบตำแหน่งที่เลือก')
     }
-    if (!Object.hasOwn(data, 'title') && !current?.title) data.title = position.name
+    data.title = position.name
+  } else if (current?.positionId) {
+    data.title = ''
+    const personnel = object(current.personnelDetails)
+    const details = object(personnel?.details)
+    if (details) {
+      const { type: _legacyType, ...currentDetails } = details
+      data.personnelDetails = { ...personnel, details: { ...currentDetails, department: '', position: '' } }
+    }
   }
   data.isStaff = Boolean(id) && !current?.suspendedAt
   if (current?.suspendedAt) data.staffBeforeSuspension = Boolean(id)
@@ -292,8 +301,12 @@ export async function describePersonnel(db: DatabaseClient, rows: RecordData[], 
   return rows.map(({ staffBeforeSuspension, ...row }) => {
     const position = positionNames.get(String(row.positionId))
     const department = position && departmentNames.get(position.departmentId)
+    const fallback = object(row.personnelSummary)
+    delete row.personnelSummary
     return {
-      ...row, positionLabel: position && department ? department + ' / ' + position.name : null,
+      ...row, positionName: position?.name ?? (row.title || fallback?.position || null),
+      departmentName: department ?? (!row.positionId ? fallback?.department : null) ?? null,
+      positionLabel: position && department ? department + ' / ' + position.name : null,
       legacyStaff: !row.positionId && Boolean(row.isStaff || staffBeforeSuspension),
       ...(showEmail ? { accountEmail: accounts.get(String(row.id)) ?? null } : {}),
     }
