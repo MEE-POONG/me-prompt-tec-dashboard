@@ -542,13 +542,7 @@ export async function startApp(database: Database, {
           }
           if (method === 'POST' && !id || method === 'PATCH' && id) {
             const input = await bodyOf(req, fileBodyLimit)
-            let accountEmail: string | null | undefined
-            if (input) {
-              if (id && (Object.hasOwn(input, 'positionId') || Object.hasOwn(input, 'accountEmail'))) {
-                throw new HttpError(422, 'กำหนดตำแหน่งและบัญชีหลังบ้านในฟอร์มแก้ไขโปรไฟล์และสิทธิ์')
-              }
-              accountEmail = await personnelAccount(input, managePersonnel)
-            }
+            const accountEmail = input ? await personnelAccount(input, managePersonnel) : undefined
             const row = await serialize(() => savePersonnel({ db: client, people: db => store('Person', db),
               actor: account?.email ?? role, id: id?.toLowerCase(), input, accountEmail, resource: demo ? undefined : resource }))
             return send(method === 'POST' ? 201 : 200, row)

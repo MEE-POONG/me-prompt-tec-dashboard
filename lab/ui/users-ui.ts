@@ -24,6 +24,15 @@ const cancel = '<button type="button" data-cancel>ยกเลิก</button>'
 const roleOptions = (selected?: string) => roles.map(role => '<option value="' + role + '"' +
   (selected === role ? ' selected' : '') + '>' + roleName(role) + '</option>').join('')
 const error = (message: unknown) => '<div class="message error" role="alert">' + html(messageOf(message)) + '</div>'
+const profileNameField = (name = '') => '<label class="full">ชื่อชุดสิทธิ์ <input name="name" required maxlength="80" ' +
+  'placeholder="เช่น ทีมดูแลเนื้อหา" value="' + html(name) + '"></label>'
+
+function accountFields(user?: ManagedUser) {
+  return '<label class="full">อีเมล <input name="email" type="email" required maxlength="254" placeholder="เช่น name@example.com"' +
+    (user ? ' readonly value="' + html(user.email) + '"' : '') + '></label>' +
+    '<label>ชื่อ <input name="firstName" maxlength="80" placeholder="เช่น สมหญิง" value="' + html(user?.firstName) + '"></label>' +
+    '<label>นามสกุล <input name="lastName" maxlength="80" placeholder="เช่น ใจดี" value="' + html(user?.lastName) + '"></label>'
+}
 
 export function formDialog(ui: ManagementDialog, title: string, meta: string, fields: string, submit: string, save: (data: FormData) => Promise<void>) {
   ui.showDialog(title, meta)
@@ -219,8 +228,8 @@ function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
       const profile = rows.find(row => row.id === pick.value)
       const role = profile?.baseRole ?? pick.value as 'admin' | ProfileRole
       duplicate.disabled = role === 'admin'
-      matrix.innerHTML = '<form>' + (profile ? '<div class="filters"><label>ชื่อชุดสิทธิ์ <input name="name" required maxlength="80" placeholder="เช่น ทีมดูแลเนื้อหา" value="' +
-        html(profile.name) + '"></label><span>' + roleName(role) + '</span></div>' :
+      matrix.innerHTML = '<form>' + (profile ? '<div class="fields">' + profileNameField(profile.name) +
+        '<label class="full">บทบาทต้นแบบ <select name="baseRole" disabled>' + roleOptions(role) + '</select></label></div>' :
         '<p class="management-note">บทบาทมาตรฐาน · ' + roleName(role) + '</p>') +
         grantTable(resources, role, profile?.grants) + (profile ? '<div class="panel-head">' + primary('ตรวจและบันทึกสิทธิ์') + '</div>' : '') + '</form>'
       if (!profile) return
@@ -254,20 +263,31 @@ function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
     }
     function create(copy: boolean) {
       const source = rows.find(row => row.id === pick.value)
-      const base = source?.baseRole ?? pick.value as ProfileRole
-      const chooseRole = copy ? '<p class="full">' + roleName(base) + '</p>'
-        : '<label>บทบาทต้นแบบ <select name="baseRole">' + roleOptions() + '</select></label>'
-      formDialog(ui, copy ? 'ทำสำเนาชุดสิทธิ์' : 'สร้างชุดสิทธิ์', '', '<label class="full">ชื่อชุดสิทธิ์ <input name="name" required maxlength="80" placeholder="เช่น ทีมดูแลเนื้อหา"></label>' +
-        chooseRole + '<p class="full">ตรวจสอบและปรับสิทธิ์ได้หลังสร้าง</p>', 'สร้างชุดสิทธิ์', async data => {
+      const base = source?.baseRole ?? (pick.value === 'editor' ? 'editor' : 'viewer')
+      const form = formDialog(ui, copy ? 'ทำสำเนาชุดสิทธิ์' : 'สร้างชุดสิทธิ์', '', profileNameField() +
+        '<label class="full">บทบาทต้นแบบ <select name="baseRole"' + (copy ? ' disabled' : '') + '>' + roleOptions(base) + '</select></label>' +
+        '<div class="full" data-profile-grants></div>', 'บันทึกชุดสิทธิ์', async data => {
         const baseRole = copy ? base : data.get('baseRole') as ProfileRole
-        const grants: Grant[] = copy && source ? source.grants :
-          resources.map(resource => ({ resource: resource.key, actions: resource.roles[baseRole] })).filter(row => row.actions.length)
+        const grants = readGrants(data, resources)
         const profile = await ui.api<PermissionProfile>('/api/manage/profiles', 'POST', { name: data.get('name'), baseRole, grants })
         rows.push(profile)
         pick.add(new Option(profile.name, profile.id, false, true))
         ui.notify('สร้างชุดสิทธิ์แล้ว')
         draw()
       })
+      const role = element<HTMLSelectElement>('[name=baseRole]', form)
+      const grants = element('[data-profile-grants]', form)
+      const drawGrants = () => {
+        const selectedRole = role.value as ProfileRole
+        const selected = copy && source ? source.grants : resources.flatMap(resource => {
+          const actions = resource.roles[selectedRole]
+          return actions.length ? [{ resource: resource.key, actions }] : []
+        })
+        grants.innerHTML = grantTable(resources, selectedRole, selected)
+      }
+      role.onchange = drawGrants
+      enforceGrantView(form)
+      drawGrants()
     }
     pick.onchange = draw
     duplicate.onclick = () => create(true)
@@ -297,47 +317,55 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
     let page = 1
     let version = 0
 
-    element<HTMLButtonElement>('[data-invite]', outlet).onclick = () => {
-      formDialog(ui, 'เพิ่มบัญชี', 'ส่งเข้าคิวรออนุมัติ', '<label class="full">อีเมล <input name="email" type="email" required maxlength="254" placeholder="เช่น name@example.com"></label>' +
-        '<label>ชื่อ <input name="firstName" maxlength="80" placeholder="เช่น สมหญิง"></label><label>นามสกุล <input name="lastName" maxlength="80" placeholder="เช่น ใจดี"></label>' +
-        '<p class="full">อนุมัติและส่งรหัสผ่านชั่วคราวจากเมนูคำขอเข้าหลังบ้าน</p>', 'เพิ่มบัญชี', async data => {
-        await ui.api('/api/manage/users', 'POST', Object.fromEntries(data))
-        ui.notify('เพิ่มบัญชีรออนุมัติแล้ว')
+    function editAccount(user?: ManagedUser) {
+      formDialog(ui, user ? 'แก้ไขบัญชี' : 'เพิ่มบัญชี', user ? '' : 'ส่งเข้าคิวรออนุมัติ', accountFields(user), 'บันทึกบัญชี', async data => {
+        await ui.api('/api/manage/users', user ? 'PATCH' : 'POST', {
+          email: data.get('email'), firstName: data.get('firstName'), lastName: data.get('lastName'),
+          ...(user && { role: user.role, status: user.status, revision: user.revision, profileRevision: user.profileRevision, permissionProfile: user.permissionProfile }),
+        })
+        ui.notify(user ? 'บันทึกบัญชีแล้ว' : 'เพิ่มบัญชีรออนุมัติแล้ว')
         await load()
       })
     }
+    element<HTMLButtonElement>('[data-invite]', outlet).onclick = () => editAccount()
 
-    async function edit(user: ManagedUser) {
+    async function editAccess(user: ManagedUser) {
+      const pending = user.status === 'pending'
+      ui.showDialog('จัดการบทบาทและสิทธิ์บัญชี', user.email)
+      const dialogBody = element('#dialog-body', ui.dialog)
+      dialogBody.innerHTML = activityLoading('กำลังโหลดชุดสิทธิ์')
+      const loading = dialogBody.firstElementChild
       try {
-        const { rows } = await ui.api<{ rows: PermissionProfile[] }>('/api/manage/profiles')
-        if (!result.isConnected) return
-        const editForm = formDialog(ui, 'แก้ไขบัญชี', user.email, '<label>ชื่อ <input name="firstName" maxlength="80" placeholder="เช่น สมหญิง" value="' + html(user.firstName) +
-          '"></label><label>นามสกุล <input name="lastName" maxlength="80" placeholder="เช่น ใจดี" value="' + html(user.lastName) +
-          '"></label><label>บทบาท <select name="role">' + roleOptions(user.role) + '</select></label>' +
-          '<label>สถานะ <select name="status">' + (user.status === 'pending' ? '<option value="pending">รออนุมัติ</option>' :
-            ['approved', 'suspended'].map(status => '<option value="' + status + '"' + (status === user.status ? ' selected' : '') + '>' + stateLabel[status] + '</option>').join('')) +
-          '</select></label><label class="full">ชุดสิทธิ์ <select name="profile"' + (user.status === 'pending' ? ' disabled' : '') + '></select></label>' +
+        const profiles = pending ? [] : (await ui.api<{ rows: PermissionProfile[] }>('/api/manage/profiles')).rows
+        if (!loading?.isConnected || !ui.dialog.open) return
+        const accessFields = pending ? '' : '<label>สถานะ <select name="status">' +
+          ['approved', 'suspended'].map(status => '<option value="' + status + '"' + (status === user.status ? ' selected' : '') + '>' + stateLabel[status] + '</option>').join('') +
+          '</select></label><label class="full">ชุดสิทธิ์ <select name="profile"></select></label>'
+        const editForm = formDialog(ui, 'จัดการบทบาทและสิทธิ์บัญชี', user.email,
+          '<label>บทบาท <select name="role">' + roleOptions(user.role) + '</select></label>' + accessFields +
           '<label class="full check"><input type="checkbox" required> ยืนยันการเปลี่ยนแปลงบัญชีและสิทธิ์</label>', 'บันทึกบัญชี', async data => {
             await ui.api('/api/manage/users', 'PATCH', {
-              email: user.email, firstName: data.get('firstName'), lastName: data.get('lastName'), role: data.get('role'),
-              status: data.get('status'), revision: user.revision, profileRevision: user.profileRevision, permissionProfile: data.get('profile') || null,
+              email: user.email, firstName: user.firstName, lastName: user.lastName, role: data.get('role'),
+              status: pending ? user.status : data.get('status'), revision: user.revision, profileRevision: user.profileRevision, permissionProfile: data.get('profile') || null,
             })
             ui.notify('บันทึกบัญชีแล้ว')
             await load()
           })
         const role = element<HTMLSelectElement>('[name=role]', editForm)
-        const profile = element<HTMLSelectElement>('[name=profile]', editForm)
+        const profile = editForm.querySelector<HTMLSelectElement>('[name=profile]')
+        if (!profile) return
         const updateProfiles = (selected?: string | null) => {
           profile.replaceChildren(new Option('สิทธิ์ตามบทบาท', ''),
-            ...rows.filter(row => row.baseRole === role.value).map(row => new Option(row.name, row.id, false, row.id === selected)))
+            ...profiles.filter(row => row.baseRole === role.value).map(row => new Option(row.name, row.id, false, row.id === selected)))
         }
         role.onchange = () => updateProfiles()
         updateProfiles(user.permissionProfile)
-      } catch (cause) { ui.notify(messageOf(cause)) }
+      } catch (cause) { if (loading?.isConnected && ui.dialog.open) loadFailure(dialogBody, cause, () => { void editAccess(user) }) }
     }
 
     function action(key: string, user: ManagedUser) {
-      if (key === 'edit') { void edit(user); return }
+      if (key === 'edit') { editAccount(user); return }
+      if (key === 'access') { void editAccess(user); return }
       if (key === 'detail') { showAccountDetails(ui, user); return }
       const reset = key === 'reset'
       formDialog(ui, reset ? 'ยืนยันส่งรหัสผ่านชั่วคราว' : 'ยืนยันเพิกถอนเซสชัน', user.email,
@@ -368,7 +396,7 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
               '</div></div></td><td>' + roleName(user.role) + '<small class="users-last-login">ล่าสุด ' + html(format(user.lastLoginAt)) + '</small></td>' +
               '<td><span class="users-status" data-status="' + html(user.status) + '">' + html(stateLabel[user.status] ?? user.status) +
               '</span></td><td><div class="row-actions">' + button('detail', 'eye', 'ดูข้อมูล') + (user.protected ? '' :
-                button('edit', 'edit', 'แก้ไข') + (user.status === 'approved' ? button('sessions', 'revoke', 'เพิกถอนเซสชัน') +
+                button('edit', 'edit', 'แก้ไข') + button('access', 'settings', 'จัดการบทบาทและสิทธิ์บัญชี') + (user.status === 'approved' ? button('sessions', 'revoke', 'เพิกถอนเซสชัน') +
                   (user.mailAllowed ? button('reset', 'clear', 'ส่งรหัสใหม่') : '') : '')) + '</div></td></tr>'
           }).join('') +
           '</tbody></table></div>' : '<div class="message">ไม่พบบัญชี</div>'

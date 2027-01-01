@@ -8,14 +8,14 @@ import { enforceGrantView, formDialog, grantTable, html, readGrants, type Manage
 
 type PersonnelEditor = {
   outlet: HTMLElement; api: Api; id?: string; active: () => boolean; cancel: () => void; saved: (record: PersonnelRecord) => Promise<void>
-  assignment?: { linkAccount: boolean }
+  assignment?: { positionId: unknown; legacyStaff: boolean; account?: { email: unknown } }
   showInternship?: boolean
 }
 
 const organizationPath = '/api/manage/organization'
-export const unassignedLegacy = 'legacy-staff'
+const unassignedLegacy = 'legacy-staff'
 
-export function personnelPositionField({ departments, positions }: Organization, value?: unknown, legacy = false) {
+function personnelPositionField({ departments, positions }: Organization, value?: unknown, legacy = false) {
   const hint = positions.length ? 'เลือกตำแหน่งจากแผนกที่สังกัด' : 'สร้างตำแหน่งได้ในเมนูแผนก ตำแหน่ง และสิทธิ์'
   const options = departments.map(department => {
     const group = positions.filter(position => position.departmentId === department.id)
@@ -29,14 +29,14 @@ export function personnelPositionField({ departments, positions }: Organization,
     options + '</select><small id="position-hint">' + hint + '</small></label>'
 }
 
-export function personnelAccountField(email?: unknown) {
+function personnelAccountField(email?: unknown) {
   return '<label class="full"><span id="personnel-account-label">อีเมลบัญชีหลังบ้าน</span><input name="accountEmail" type="email" maxlength="254"' +
     ' placeholder="เช่น name@example.com"' +
     ' aria-labelledby="personnel-account-label" aria-describedby="personnel-account-hint" value="' + html(email) +
     '"><small id="personnel-account-hint">เมื่อผูกบัญชีแล้ว สิทธิ์เข้าถึงจะอ้างอิงจากตำแหน่งที่เลือก</small></label>'
 }
 
-export function installPersonnelPositionHint(form: HTMLFormElement) {
+function installPersonnelPositionHint(form: HTMLFormElement) {
   const select = form.querySelector<HTMLSelectElement>('#field-positionId')
   const hint = form.querySelector<HTMLElement>('#position-hint')
   const defaultHint = hint?.textContent ?? ''
@@ -147,8 +147,8 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
     return
   }
   if (!active()) return
-  const assignmentFields = organization ? personnelPositionField(organization) +
-    (assignment?.linkAccount ? personnelAccountField() : '') : ''
+  const assignmentFields = assignment && organization ? personnelPositionField(organization, assignment.positionId, assignment.legacyStaff) +
+    (assignment.account ? personnelAccountField(assignment.account.email) : '') : ''
   outlet.innerHTML = editorMarkup(record, assignmentFields, showInternship)
   const form = element<HTMLFormElement>('form', outlet)
   const submit = element<HTMLButtonElement>('button[type=submit]', form)
@@ -193,8 +193,11 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
     submit.setAttribute('aria-label', 'กำลังบันทึก')
     try {
       const profilePhoto = picked instanceof File && picked.size ? await fileBase64(picked) : data['clear-profilePhoto'] ? null : undefined
-      const positionId = data.positionId || undefined
-      const accountEmail = typeof data.accountEmail === 'string' ? data.accountEmail.trim() || undefined : undefined
+      const pickedPosition = typeof data.positionId === 'string' ? data.positionId || null : undefined
+      const originalPosition = assignment?.legacyStaff ? unassignedLegacy : assignment?.positionId ?? null
+      const positionId = pickedPosition === unassignedLegacy || pickedPosition === originalPosition ? undefined : pickedPosition
+      const email = typeof data.accountEmail === 'string' ? data.accountEmail.trim().toLowerCase() || null : undefined
+      const accountEmail = email === (assignment?.account?.email ?? null) ? undefined : email
       const result = await api<PersonnelRecord>(path, id ? 'PATCH' : 'POST', { details, submissionId, profilePhoto, positionId, accountEmail })
       if (active()) await saved(result)
     } catch (error) { if (active()) feedback.textContent = messageOf(error) }

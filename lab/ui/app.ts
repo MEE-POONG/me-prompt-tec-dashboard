@@ -3,8 +3,8 @@ import { ThemeProvider } from './appearance.js'
 import { actionButton, element as $, fileBase64, filePicker, icon, installActionTooltips, installFilePickers, messageOf, showAccountAvatar } from './dom.js'
 import { fileLimitLabel, googleNotices, maxFileBytes, maxRecordCodeLength, partnerOrganizationFields, type CatalogEntry, type CatalogField, type RecordData, type RecordPage, type Role, type Session } from './contracts.js'
 import { deactivateMELogoAnimation, MELogoAnimation } from './me-logo-animation.js'
-import { managementLabels, permissionForField, type ManagementAccess, type Organization, type Preferences, type SavedPreferences } from './management-contracts.js'
-import { installPersonnelPositionHint, personnelAccountField, personnelPositionField, renderOrganization, renderPersonalProfile, renderPersonnelEditor, unassignedLegacy } from './personnel-ui.js'
+import { managementLabels, permissionForField, type ManagementAccess, type Preferences, type SavedPreferences } from './management-contracts.js'
+import { renderOrganization, renderPersonalProfile, renderPersonnelEditor } from './personnel-ui.js'
 import { installAlbumPicker, installProjectWriting, projectAlbumPicker, projectDescriptionEditor, renderProjectWriting } from './project-editor.js'
 import { fieldImages, fieldPlaceholder, imageUrl, installImageInputs, installRecordImages, isImageInput, personProfile, projectAttachments, recordImage, recordImageUrl } from './record-fields.js'
 import { lastPage, recordCount, renderPagination } from './record-pagination.js'
@@ -399,11 +399,14 @@ function cohortOptions(model: CatalogEntry, rows: RecordData[]): RelationOption[
   })
 }
 
-const personnelProfileLabel = (model: CatalogEntry) => model.canManagePersonnel ? 'แก้ไขโปรไฟล์เว็บไซต์และสิทธิ์' : 'แก้ไขโปรไฟล์เว็บไซต์'
+const personnelProfileLabel = 'ตั้งค่าการแสดงบนเว็บไซต์'
 
 function openEditor(model: CatalogEntry, row: RecordData | null, refresh: () => Promise<void>) {
-  if (model.name === 'Person' && model.personnelForm && !row) return openPersonnelEditor(model, undefined, refresh)
-  const title = model.name === 'Person' && model.personnelForm && row ? personnelProfileLabel(model) : row ? 'แก้ไข' + model.label : 'เพิ่ม' + model.label
+  if (model.name === 'Person' && model.personnelForm) return openPersonnelEditor(model, row, refresh)
+  return openRecordEditor(model, row, refresh, row ? 'แก้ไข' + model.label : 'เพิ่ม' + model.label)
+}
+
+function openRecordEditor(model: CatalogEntry, row: RecordData | null, refresh: () => Promise<void>, title: string) {
   const token = showDialog(title, model.label)
   return renderEditor(model, row, {
     outlet: $('#dialog-body'),
@@ -413,11 +416,15 @@ function openEditor(model: CatalogEntry, row: RecordData | null, refresh: () => 
   })
 }
 
-function openPersonnelEditor(model: CatalogEntry, id: string | undefined, refresh: () => Promise<void>) {
+function openPersonnelEditor(model: CatalogEntry, row: RecordData | null, refresh: () => Promise<void>) {
+  const id = row ? getId(model, row) : undefined
   const token = showDialog(id ? 'แก้ไขข้อมูลบุคลากร' : 'เพิ่มบุคลากร', '')
   return renderPersonnelEditor({
     outlet: $('#dialog-body'), api, id,
-    assignment: !id && model.canManagePersonnel ? { linkAccount: Boolean(management?.users) } : undefined,
+    assignment: model.canManagePersonnel ? {
+      positionId: row?.positionId, legacyStaff: Boolean(row?.legacyStaff),
+      account: management?.users ? { email: row?.accountEmail } : undefined,
+    } : undefined,
     active: () => token === dialogVersion && dialog.open,
     cancel: () => dialog.close(),
     saved: async () => {
@@ -444,22 +451,20 @@ const derivedImageDescriptions = new Set(['coverAlt', 'logoAlt', 'photoAlt', 'im
 const isPartnerOrganizationField = (model: CatalogEntry, field: CatalogField) =>
   model.name === 'Partner' && Object.hasOwn(partnerOrganizationFields, field.name)
 const visibleRecordField = (model: CatalogEntry, field: CatalogField) =>
-  !derivedImageDescriptions.has(field.name) && (field.type !== 'Json' || model.name === 'WebsiteContent' && field.name === 'typography' ||
+  !derivedImageDescriptions.has(field.name) && field.name !== 'displayOrder' && (field.type !== 'Json' || model.name === 'WebsiteContent' && field.name === 'typography' ||
     model.name === 'AdminRole' && field.name === 'grants') &&
   !(model.name === 'Person' && (field.id || field.name === 'title' || field.name === 'slug'))
 
 async function renderEditor(model: CatalogEntry, row: RecordData | null, target: EditorTarget) {
   const { outlet, active, cancel, saved, relation } = target
   const editing = !!row
-  const personnel = model.name === 'Person' && model.canManagePersonnel
-  const linkAccount = personnel && !!management?.users
   const project = model.name === 'Project'
   const images = project ? catalog.find(entry => entry.name === 'ProjectImage') : undefined
   const fields = model.fields.filter(field => {
     if (!visibleRecordField(model, field)) return false
     const restriction = permissionForField(model.name, field.name)
-    return field.name !== 'displayOrder' && field.name !== relation?.field &&
-      !(field.id && (editing || field.generated || model.name === 'CompanyProfile')) && !(field.name === 'positionId' && model.name === 'Person' && !personnel) &&
+    return field.name !== relation?.field && !(model.name === 'Person' && field.name === 'positionId') &&
+      !(field.id && (editing || field.generated || model.name === 'CompanyProfile')) &&
       !(restriction === 'publish' && model.canPublish === false || restriction === 'approve' && model.canApprove === false)
   })
   const organizationFields = fields.filter(field => isPartnerOrganizationField(model, field))
@@ -485,12 +490,6 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, target:
       return [field.name, []]
     }
   }))
-  let organization: Organization | null
-  try { organization = personnel ? await api<Organization>('/api/manage/organization') : null }
-  catch (error) {
-    if (active()) noticeError(outlet, error, () => renderEditor(model, row, target))
-    return
-  }
   const choices = new Map(await related)
   if (!active()) return
   const fieldMarkup = (field: CatalogField, index: number) => {
@@ -504,7 +503,6 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, target:
         people.length ? '' : 'ยังไม่มีรายชื่อบุคลากร'
       return personSelect(field, value, people, notice, Boolean(relation?.addPerson))
     }
-    if (key === 'positionId' && organization) return personnelPositionField(organization, value, Boolean(row?.legacyStaff))
     if (project && key === 'description') return projectDescriptionEditor(value)
     if (project && key === 'featured') return '<label class="featured-field"><span>ผลงานเด่น</span><input type="checkbox" name="featured"' +
       (value ? ' checked' : '') + ' aria-label="ผลงานเด่น"><span class="featured-symbol" aria-hidden="true">★</span></label>'
@@ -556,8 +554,7 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, target:
     }
     return '<label class="' + (full ? 'full' : '') + '"><span>' + title + '</span>' + widget + (help ? '<small id="hint-' + key + '">' + esc(help) + '</small>' : '') + '</label>'
   }
-  const saveText = editing ? 'บันทึกแก้ไข' : 'บันทึก'
-  const profile = model.name === 'Person' && imageUrl(row?.profileAvatarUrl)
+  const saveText = 'บันทึก'
   const editorFields = fields.map((field, index) => {
     if (isPartnerOrganizationField(model, field)) return ''
     const markup = fieldMarkup(field, index)
@@ -566,10 +563,7 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, target:
       '<p>กรอกเท่าที่มี ข้อมูลในส่วนนี้แสดงเฉพาะในหลังบ้าน</p><div class="fields">' +
       organizationFields.map(fieldMarkup).join('') + '</div></fieldset>'
   }).join('')
-  outlet.innerHTML = '<form class="record-editor"><div class="fields">' + (profile ? '<div class="full personnel-saved-photo">' +
-    recordImage(profile, 'รูปโปรไฟล์บุคลากร', 'record-avatar-large') + '<span>รูปโปรไฟล์ที่บันทึกไว้</span></div>' : '') + editorFields +
-    (model.name === 'Person' && !personnel ? '<div><strong>ตำแหน่ง</strong>' + positionMarkup(row ?? {}) + '</div>' : '') +
-    (linkAccount ? personnelAccountField(row?.accountEmail) : '') +
+  outlet.innerHTML = '<form class="record-editor"><div class="fields">' + editorFields +
     '</div>' + (project ? projectGallery(row ?? {}, { editing: true, add: !!images?.canCreate, remove: !!images?.canDelete }) : '') + '<div class="form-error" role="alert"></div><div class="dialog-actions">' +
     (relation ? actionButton('previous', 'กลับไปรายการ', { attributes: 'data-cancel' }) : actionButton('close', 'ยกเลิก', { attributes: 'data-cancel' })) +
     actionButton('clear', 'ล้างข้อมูล', { attributes: 'data-clear' }) +
@@ -603,7 +597,6 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, target:
   installImageInputs(form, model, row)
   if (personField) installPersonSelect(form, personField, choices.get(personField.name) ?? [])
   form.querySelector<HTMLButtonElement>('[data-add-person]')?.addEventListener('click', () => relation?.addPerson?.(Object.fromEntries(new FormData(form))))
-  const updatePositionHint = installPersonnelPositionHint(form)
   const cancelButton = $<HTMLButtonElement>('[data-cancel]', form)
   const clearButton = $<HTMLButtonElement>('[data-clear]', form)
   const focusFirstField = () => form.querySelector<HTMLElement>('input:not([type=checkbox]),select,textarea')?.focus()
@@ -619,9 +612,6 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, target:
         if (input.hasAttribute('data-image-input')) input.dispatchEvent(new Event('input'))
       }
     }
-    const email = form.elements.namedItem('accountEmail')
-    if (email instanceof HTMLInputElement) email.value = ''
-    updatePositionHint()
     updatePartnerFields()
     refreshWriting?.()
     album?.refresh()
@@ -651,7 +641,6 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, target:
         const input = form.elements.namedItem(field.name)
         if (!(input instanceof HTMLInputElement || input instanceof HTMLSelectElement || input instanceof HTMLTextAreaElement)) continue
         let value: unknown = input.value
-        if (field.name === 'positionId' && input.value === unassignedLegacy) continue
         if (field.type === 'Boolean') value = input instanceof HTMLInputElement && input.checked
         if (field.type === 'Bytes') {
           const file = input instanceof HTMLInputElement ? input.files?.[0] : undefined
@@ -681,13 +670,8 @@ async function renderEditor(model: CatalogEntry, row: RecordData | null, target:
         }
         const previous = row?.[field.name]
         if (editing && field.type === 'DateTime' && input.value === localInput(previous)) continue
-        if (editing && JSON.stringify(value) === JSON.stringify(previous) && !(field.name === 'positionId' && row.legacyStaff && value === null)) continue
+        if (editing && JSON.stringify(value) === JSON.stringify(previous)) continue
         data[field.name] = value
-      }
-      const email = form.elements.namedItem('accountEmail')
-      if (email instanceof HTMLInputElement) {
-        const value = email.value.trim().toLowerCase() || null
-        if (value !== (row?.accountEmail ?? null)) data.accountEmail = value
       }
       await album?.read(data)
       if (editing && !Object.keys(data).length) { notify('ยังไม่มีข้อมูลที่เปลี่ยน', 'records'); return }
@@ -810,14 +794,14 @@ function openMembership(model: CatalogEntry, parent: RecordData, refresh: () => 
       saved: async () => { await list(); await refresh() },
       relation: {
         field, id: parentId, draft,
-        addPerson: !row && canAdd && people?.canCreate ? previous => {
+        addPerson: people?.canCreate ? previous => {
           const personToken = showDialog('เพิ่มบุคลากร', name)
           void renderPersonnelEditor({
             outlet, api, showInternship, active: () => personToken === dialogVersion && dialog.open,
-            cancel: () => void edit(null, previous),
+            cancel: () => void edit(row, previous),
             saved: async record => {
               notify('เพิ่มบุคลากรแล้ว', 'records')
-              await edit(null, { ...previous, personId: record.id })
+              await edit(row, { ...previous, personId: record.id })
             },
           })
         } : undefined,
@@ -873,7 +857,8 @@ function recordDetails(model: CatalogEntry, row: RecordData) {
   }
   const identifier = model.fields.find(field => field.id)
   const hasRecordCode = model.fields.some(field => field.name === 'recordCode')
-  const fields = model.fields.filter(field => visibleRecordField(model, field) && !(hasRecordCode && field.id) &&
+  const fields = model.fields.filter(field => visibleRecordField(model, field) &&
+    !(field.id && (hasRecordCode || field.generated && !model.columns.includes(field.name))) &&
     (row.kind === 'organization' || !isPartnerOrganizationField(model, field)))
   if (hasRecordCode && identifier && row.recordCode != null && row.recordCode !== row[identifier.name]) extra.push(identifier)
   const portrait = model.name === 'Person' && imageUrl(row.profileAvatarUrl || row.photoUrl)
@@ -881,6 +866,7 @@ function recordDetails(model: CatalogEntry, row: RecordData) {
     '<dl class="detail">' + [...fields, ...extra].map(field => {
     const value = field.name === 'recordCode' ? row.recordCode ?? getId(model, row) : row[field.name]
     const images = field.name === 'photoUrl' && portrait === imageUrl(row.photoUrl) ? '' : fieldImages(model, field.name, row, field.label)
+    if (!images && (value == null || value === '') && !['positionId', 'suspendedAt'].includes(field.name)) return ''
     const text = model.name === 'NetworkEdge' && field.name === 'sourceId' ? row.sourceName ?? value :
       model.name === 'NetworkEdge' && field.name === 'targetId' ? row.targetName ?? value :
       field.name === 'suspendedAt' && model.name === 'Person' ? (value ? 'ระงับหน้าที่ · ' + display.formatDate(String(value)) : 'ปฏิบัติหน้าที่') : format(value, field, true)
@@ -927,13 +913,13 @@ async function details(model: CatalogEntry, id: string, refresh: () => Promise<v
       (model.canDelete ? actionButton('trash', 'ลบ', { attributes: 'data-remove' }) : '') +
       (model.name === 'WebsiteContent' ? previewButton() : '') +
       (membership ? actionButton('accounts', membership.manage, { attributes: 'data-membership' }) : '') +
-      (personnel ? actionButton('personnel-work', 'แก้ไขข้อมูลบุคลากร', { attributes: 'data-personnel-edit' }) : '') +
+      (personnel ? actionButton('settings', personnelProfileLabel, { attributes: 'data-personnel-website' }) : '') +
       (model.canManagePersonnel ? actionButton(row.suspendedAt ? 'clear' : 'revoke', row.suspendedAt ? 'คืนหน้าที่' : 'ระงับหน้าที่', { attributes: 'data-duty' }) : '') +
-      (model.canEdit ? actionButton('edit', personnel ? personnelProfileLabel(model) : 'แก้ไข', { className: 'primary', attributes: 'data-edit' }) : '') + '</div>'
+      (model.canEdit ? actionButton('edit', personnel ? 'แก้ไขข้อมูลบุคลากร' : 'แก้ไข', { className: 'primary', attributes: 'data-edit' }) : '') + '</div>'
     if (model.name === 'WebsiteContent') $('[data-website-preview]', outlet).onclick = () => showWebsitePreview(outlet, model, [row])
     if (model.canEdit) $('[data-edit]', outlet).onclick = () => openEditor(model, row, refresh)
     if (membership) $('[data-membership]', outlet).onclick = () => openMembership(model, row, refresh)
-    if (personnel) $('[data-personnel-edit]', outlet).onclick = () => openPersonnelEditor(model, id, refresh)
+    if (personnel) $('[data-personnel-website]', outlet).onclick = () => openRecordEditor(model, row, refresh, personnelProfileLabel)
     if (model.canDelete) $('[data-remove]', outlet).onclick = () => removeDialog(model, row, refresh)
     if (model.canManagePersonnel) $('[data-duty]', outlet).onclick = () => dutyDialog(model, row, refresh)
   } catch (error) { if (token === dialogVersion && dialog.open) noticeError(outlet, error, () => details(model, id, refresh)) }

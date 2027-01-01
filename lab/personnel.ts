@@ -113,16 +113,27 @@ export async function savePersonnel({ db, people, actor, id, input, accountEmail
         if (accountEmail) await linkPersonnel(tx, recordId, accountEmail)
         return personnelRecord(row)
       }
-      const previous = await delegate.findUnique({ where, select: staffSelect })
+      const previous = await delegate.findUnique({ where, select: { ...staffSelect, positionId: true, suspendedAt: true } })
       if (!previous) throw new PersonnelError(404, 'ไม่พบบุคลากร')
       const saved = object(previous.personnelDetails)
       const priorDetails = saved?.details as PersonnelDetails | undefined
       details.department = priorDetails?.department ?? ''
       details.position = priorDetails?.position ?? ''
-      const row = await delegate.update({ where, select: staffSelect, data: {
+      const data: RecordData = {
         ...(priorDetails && previous.displayName === profileName(priorDetails) && { displayName: profileName(details) }),
-        personnelDetails: { ...saved, details }, ...photo,
-      } })
+        ...photo,
+      }
+      if (body && Object.hasOwn(body, 'positionId')) {
+        data.positionId = body.positionId
+        await applyPosition(tx, data, previous)
+        if (body.positionId || previous.positionId) { details.department = ''; details.position = '' }
+      }
+      if (accountEmail !== undefined) {
+        data.relationRevision = { increment: 1 }
+        await linkPersonnel(tx, recordId, accountEmail)
+      }
+      data.personnelDetails = { ...saved, details }
+      const row = await delegate.update({ where, select: staffSelect, data })
       return personnelRecord(row)
     })
   } catch (error) {
