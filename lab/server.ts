@@ -130,7 +130,8 @@ function responseRow(model: Model, row: RecordData) {
       department: typeof details.department === 'string' ? details.department : '',
       position: typeof details.position === 'string' ? details.position : '',
     }
-    if (row.profilePhotoUpdatedAt) data.profileAvatarUrl = profilePhotoPath(String(row.id))
+    const avatar = profilePhotoPath(String(row.id), row.profilePhotoUpdatedAt)
+    if (avatar) data.profileAvatarUrl = avatar
     delete data.profilePhotoUpdatedAt
     delete data.personnelDetails
   }
@@ -234,7 +235,7 @@ export async function startApp(database: Database, {
         id: true, displayName: true, title: true, photoUrl: true, profilePhotoUpdatedAt: true,
       } })
       const summaries = new Map(people.map(({ id, displayName, title, photoUrl, profilePhotoUpdatedAt }) => [
-        id, { displayName, title, photoUrl, profileAvatarUrl: profilePhotoUpdatedAt ? profilePhotoPath(String(id)) : null },
+        id, { displayName, title, photoUrl, profileAvatarUrl: profilePhotoPath(String(id), profilePhotoUpdatedAt) },
       ]))
       return result.map(row => ({ ...row, person: summaries.get(row.personId) }))
     }

@@ -17,14 +17,18 @@ class PersonnelError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status }
 }
 
-export const profilePhotoPath = (id: string) => '/api/records/Person/' + encodeURIComponent(id) + '/files/profilePhoto'
+export function profilePhotoPath(id: string, updatedAt: unknown) {
+  if (!(updatedAt instanceof Date)) return null
+  return '/api/records/Person/' + encodeURIComponent(id) + '/files/profilePhoto?v=' + updatedAt.getTime()
+}
+
 function personnelRecord(row: RecordData): PersonnelRecord {
   const stored = object(object(row.personnelDetails)?.details)
   const { type: _legacyType, ...details } = stored ?? {}
   return {
     id: String(row.id),
     details: stored ? details as PersonnelDetails : null,
-    photoUrl: row.profilePhotoUpdatedAt ? profilePhotoPath(String(row.id)) : null,
+    photoUrl: profilePhotoPath(String(row.id), row.profilePhotoUpdatedAt),
     websitePhotoUrl: typeof row.photoUrl === 'string' ? row.photoUrl : null,
   }
 }

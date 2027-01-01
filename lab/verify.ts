@@ -338,7 +338,13 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.match(failed.out.error, /ไม่อนุญาต IP/)
     assert.deepEqual((await req(path + '?personnel=1')).out, first.out)
     assert.deepEqual(Buffer.from(await (await readPhoto()).arrayBuffer()), legacy)
-    await req(path + '?personnel=1', 'PATCH', { details, profilePhoto: request.profilePhoto })
+    const replaced = (await req(path + '?personnel=1', 'PATCH', { details, profilePhoto: request.profilePhoto })).out
+    assert.notEqual(replaced.photoUrl, first.out.photoUrl)
+    assert.equal((await req(path)).out.profileAvatarUrl, replaced.photoUrl)
+    assert.equal((await req(base)).out.rows.find((row: RecordData) => row.id === id)?.profileAvatarUrl, replaced.photoUrl)
+    const refreshedPhoto = await fetch(server.url + replaced.photoUrl, { headers: { cookie: cookie! } })
+    assert.equal(refreshedPhoto.status, 200)
+    assert.deepEqual(new Uint8Array(await refreshedPhoto.arrayBuffer()), storedPhoto.bytes)
     assert.deepEqual(new Uint8Array(await (await readPhoto()).arrayBuffer()), storedPhoto.bytes)
     const intern = { ...details, school: 'สถานศึกษาทดสอบ', major: 'ออกแบบ', studentCode: 'ST-1', endDate: '2026-06-30' }
     await req(path + '?personnel=1', 'PATCH', { details: { ...intern, endDate: '2026-05-31' } }, 422)
