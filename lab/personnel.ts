@@ -29,7 +29,7 @@ function personnelRecord(row: RecordData): PersonnelRecord {
   }
 }
 
-async function preparePortrait(value: unknown) {
+async function preparePortrait(value: unknown, maxSide: number) {
   if (value === undefined || value === null) return value
   if (typeof value !== 'string' || value.length % 4 || value.length > maxFileBase64Length || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
     throw new PersonnelError(422, 'รูปโปรไฟล์ต้องเป็นไฟล์ภาพขนาดไม่เกิน 5 MB')
@@ -40,7 +40,7 @@ async function preparePortrait(value: unknown) {
   }
   try {
     return await sharp(bytes, { limitInputPixels: 20_000_000 }).autoOrient()
-      .resize({ width: 768, height: 768, fit: 'inside', withoutEnlargement: true }).webp({ quality: 87 }).toBuffer()
+      .resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true }).webp({ quality: 87 }).toBuffer()
   } catch { throw new PersonnelError(422, 'อ่านรูปโปรไฟล์ไม่ได้ กรุณาเลือกไฟล์ภาพที่เปิดได้') }
 }
 
@@ -85,12 +85,14 @@ export async function savePersonnel({ db, people, actor, id, input, accountEmail
     const saved = await people(db).findUnique({ where, select: staffSelect })
     if (saved) return retry(saved)
   }
-  const portrait = await preparePortrait(body?.profilePhoto)
+  const publicPortrait = body?.profilePhotoPublic === true
+  const portrait = await preparePortrait(body?.profilePhoto, publicPortrait && resource ? 2160 : 768)
   if (id && portrait && resource && !await people(db).findUnique({ where, select: { id: true } })) {
     throw new PersonnelError(404, 'ไม่พบบุคลากร')
   }
   const uploaded = portrait && resource ? await resource.upload({
     bytes: portrait, mimeType: 'image/webp', filename: 'profile-photo.webp', modelName: 'Person', recordId, fieldName: 'profilePhoto',
+    visibility: publicPortrait ? 'PUBLIC' : 'PRIVATE',
   }) : null
   const photo = portrait === undefined ? {} : {
     profilePhoto: uploaded ? null : portrait, resourceImage: uploaded, profilePhotoUpdatedAt: portrait ? new Date() : null,

@@ -72,9 +72,9 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
       const form = options?.body
       assert.ok(form instanceof FormData)
       assert.equal(form.get('projectCode'), 'TEST-MEPT')
-      const publicLogo = form.get('modelName') === 'CompanyProfile' && form.get('fieldName') === 'logoData'
-      assert.equal(form.get('visibility'), publicLogo ? 'PUBLIC' : 'PRIVATE')
-      assert.equal(headers.get('x-resource-image-response'), publicLogo ? 'id' : null)
+      const publicImage = form.get('visibility') === 'PUBLIC'
+      assert.equal(form.get('visibility'), publicImage ? 'PUBLIC' : 'PRIVATE')
+      assert.equal(headers.get('x-resource-image-response'), publicImage ? 'id' : null)
       const file = form.get('file')
       assert.ok(file instanceof File)
       const id = (++nextFile).toString(16).padStart(24, '0')
@@ -84,7 +84,7 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
       })
       return Response.json({ file: {
         id, filename: file.name, mimeType: file.type, size: file.size,
-        ...(publicLogo ? { visibility: 'PUBLIC', storageProvider: 'CLOUDFLARE_IMAGES', imageId: 'img-' + id }
+        ...(publicImage ? { visibility: 'PUBLIC', storageProvider: 'CLOUDFLARE_IMAGES', imageId: 'img-' + id }
           : { visibility: 'PRIVATE', storageProvider: 'CLOUDFLARE_R2' }),
       } }, { status: 201 })
     }
@@ -357,6 +357,23 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     await req(form, 'POST', request, 403)
     assert.equal((await req(path)).out.displayName, publicRow.displayName)
     cookie = (await req('/api/session', 'POST', { role: 'admin' })).cookie
+    await req(path + '?personnel=1', 'PATCH', { details: contributor, profilePhoto: request.profilePhoto, profilePhotoPublic: true })
+    const published = await db.client.person.findUnique({ where: { id } })
+    const publicReference = published?.resourceImage as { id: string; imageId: string } | undefined
+    assert.ok(publicReference?.imageId)
+    assert.equal(published?.profilePhoto, null)
+    assert.equal(published?.photoUrl, null)
+    const publicPortrait = stored.get(publicReference.id)
+    assert.ok(publicPortrait)
+    assert.equal(publicPortrait.record, id)
+    assert.equal(publicPortrait.field, 'profilePhoto')
+    const publicDimensions = await sharp(publicPortrait.bytes).metadata()
+    assert.equal(publicDimensions.width, 1080)
+    assert.equal(publicDimensions.height, 1080)
+    const preview = await fetch(photoPath, { headers: { cookie: cookie! }, redirect: 'manual' })
+    assert.equal(preview.status, 302)
+    assert.equal(preview.headers.get('location'), 'https://imagedelivery.net/QZ6TuL-3r02W7wQjQrv5DA/' + publicReference.imageId + '/public')
+    assert.equal((await fetch(photoPath, { redirect: 'manual' })).status, 401)
     await req(path, 'DELETE', undefined, 204)
   })
 

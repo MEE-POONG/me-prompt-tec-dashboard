@@ -12,7 +12,7 @@ import { analytics, reportFile } from './reports.ts'
 import { albumRemovals, changeAlbum, prepareAlbumUploads } from './project-album.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
-import { companyLogoUrl, isResourceFileId, rasterMime, removeUnattachedImage, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
+import { isResourceFileId, publicResourceImageUrl, rasterMime, removeUnattachedImage, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
 import { fileLimitLabel, managedProjectImageId, maxAlbumUploads, maxFileBase64Length, maxFileBytes, maxRecordCodeLength, partnerOrganizationFields, profileAvatarPath, referencedProjectImages, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
 import { PersonnelValidationError } from './ui/personnel-contracts.ts'
 
@@ -307,7 +307,7 @@ export async function startApp(database: Database, {
           uploaded = await resource.upload({ bytes: file.bytes, mimeType: mime, filename, modelName: model.name, recordId, fieldName: field.name })
           data[field.name] = null
           data.resourceImage = uploaded
-          if (model.name === 'CompanyProfile' && uploaded.imageId) data.logoUrl = companyLogoUrl(uploaded.imageId)
+          if (model.name === 'CompanyProfile' && uploaded.imageId) data.logoUrl = publicResourceImageUrl(uploaded.imageId)
           if (model.name === 'ProjectImage') data.resourceFileId = uploaded.id
           if (model.name === 'WebsiteContent') { data.filename = uploaded.filename; data.mime = uploaded.mimeType }
         } else data[field.name] = file.bytes
@@ -363,7 +363,7 @@ export async function startApp(database: Database, {
             const previousImage = resourceImage(current.resourceImage)
             if (model.name === 'ProjectImage' && previousImage && !Object.hasOwn(data, 'resourceFileId')) data.resourceFileId = null
             if (model.name === 'CompanyProfile' && previousImage?.imageId) {
-              const previousUrl = companyLogoUrl(previousImage.imageId)
+              const previousUrl = publicResourceImageUrl(previousImage.imageId)
               if (current.logoUrl === previousUrl && (!Object.hasOwn(data, 'logoUrl') || data.logoUrl === previousUrl)) data.logoUrl = null
             }
           }
@@ -555,6 +555,10 @@ export async function startApp(database: Database, {
         if (model.name === 'Person' && fileKey === 'profilePhoto' && id) {
           const person = await store('Person').findUnique({ where: idWhere(model, id), select: { profilePhoto: true, resourceImage: true } })
           const uploaded = resourceImage(person?.resourceImage)
+          if (uploaded?.imageId) {
+            res.writeHead(302, { Location: publicResourceImageUrl(uploaded.imageId) })
+            return res.end()
+          }
           const image = uploaded ? await resource.read(uploaded) : person?.profilePhoto
           if (!(image instanceof Uint8Array)) throw new HttpError(404, 'ไม่พบรูปโปรไฟล์')
           res.writeHead(200, { 'Content-Type': uploaded?.mimeType ?? 'image/webp', 'Content-Length': image.byteLength })
@@ -566,7 +570,7 @@ export async function startApp(database: Database, {
         } })
         const uploaded = resourceImage(record?.resourceImage)
         if (model.name === 'CompanyProfile' && fileKey === 'logoData' && uploaded?.imageId) {
-          res.writeHead(302, { Location: companyLogoUrl(uploaded.imageId) })
+          res.writeHead(302, { Location: publicResourceImageUrl(uploaded.imageId) })
           return res.end()
         }
         const legacy = record?.[fileKey]

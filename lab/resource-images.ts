@@ -12,7 +12,7 @@ const extensions = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.
 export type ResourceImageMime = keyof typeof extensions
 export type ResourceImage = { id: string; filename: string; mimeType: ResourceImageMime; size: number; imageId?: string }
 
-export function companyLogoUrl(imageId: string) {
+export function publicResourceImageUrl(imageId: string) {
   return `${companyLogoOrigin}/${companyImagesAccount}/${imageId}/public`
 }
 
@@ -48,9 +48,10 @@ export function resourceImage(value: unknown): ResourceImage | undefined {
 type ImageUpload = {
   bytes: Uint8Array; filename: string; mimeType: ResourceImageMime
   modelName: string; recordId: string; fieldName: string
+  visibility?: 'PUBLIC' | 'PRIVATE'
 }
 
-async function prepareCompanyLogo(input: ImageUpload) {
+async function preparePublicImage(input: ImageUpload, label: string) {
   const minimumSide = 1080
   let bytes: Buffer
   try {
@@ -60,10 +61,10 @@ async function prepareCompanyLogo(input: ImageUpload) {
     const height = metadata.pageHeight ?? metadata.autoOrient.height
     if (width >= minimumSide && height >= minimumSide) return input
 
-    // Keep the full logo and cap the total size of animated frames for Cloudflare variants.
+    // Keep the full image and cap the total size of animated frames for Cloudflare variants.
     const frames = metadata.pages ?? 1
     const maximumSide = Math.min(12_000, Math.floor(50_000_000 / (frames * minimumSide)))
-    if (maximumSide < minimumSide) throw new ResourceImageError(422, 'โลโก้เคลื่อนไหวมีเฟรมมากเกินกว่าจะปรับขนาด กรุณาใช้ไฟล์ที่มีเฟรมน้อยลง')
+    if (maximumSide < minimumSide) throw new ResourceImageError(422, label + 'มีเฟรมมากเกินกว่าจะปรับขนาด กรุณาใช้ไฟล์ที่มีเฟรมน้อยลง')
     bytes = await image.autoOrient().resize({
       width: Math.max(minimumSide, Math.min(maximumSide, Math.round(minimumSide * width / height))),
       height: Math.max(minimumSide, Math.min(maximumSide, Math.round(minimumSide * height / width))),
@@ -72,9 +73,9 @@ async function prepareCompanyLogo(input: ImageUpload) {
     }).webp({ quality: 90, effort: 3 }).toBuffer()
   } catch (error) {
     if (error instanceof ResourceImageError) throw error
-    throw new ResourceImageError(422, 'อ่านรูปโลโก้ไม่ได้ กรุณาเลือกไฟล์ภาพที่เปิดได้')
+    throw new ResourceImageError(422, 'อ่าน' + label + 'ไม่ได้ กรุณาเลือกไฟล์ภาพที่เปิดได้')
   }
-  if (bytes.byteLength > maxFileBytes) throw new ResourceImageError(413, 'โลโก้หลังปรับขนาดเกิน ' + fileLimitLabel + ' กรุณาใช้ไฟล์ที่มีขนาดเล็กลง')
+  if (bytes.byteLength > maxFileBytes) throw new ResourceImageError(413, label + 'หลังปรับขนาดเกิน ' + fileLimitLabel + ' กรุณาใช้ไฟล์ที่มีขนาดเล็กลง')
   return { bytes, mimeType: 'image/webp' as const }
 }
 
@@ -110,7 +111,8 @@ export function resourceImages(settings: NodeJS.ProcessEnv, send: typeof fetch =
     async upload(input: ImageUpload): Promise<ResourceImage> {
       const reference = randomUUID()
       const publicLogo = input.modelName === 'CompanyProfile' && input.fieldName === 'logoData'
-      const { bytes, mimeType } = publicLogo ? await prepareCompanyLogo(input) : input
+      const publicImage = publicLogo || input.visibility === 'PUBLIC'
+      const { bytes, mimeType } = publicImage ? await preparePublicImage(input, publicLogo ? 'โลโก้' : 'รูปโปรไฟล์') : input
       const candidate = input.filename.split(/[/\\]/).at(-1)?.replace(/[\u0000-\u001f\u007f]/g, '').trim() || input.fieldName
       const filename = (candidate.replace(/\.[^.]+$/, '').slice(0, 100) || input.fieldName) + extensions[mimeType]
       const form = new FormData()
@@ -118,11 +120,11 @@ export function resourceImages(settings: NodeJS.ProcessEnv, send: typeof fetch =
       form.set('modelName', input.modelName)
       form.set('recordId', input.recordId)
       form.set('fieldName', input.fieldName)
-      const visibility = publicLogo ? 'PUBLIC' : 'PRIVATE'
+      const visibility = publicImage ? 'PUBLIC' : 'PRIVATE'
       form.set('visibility', visibility)
       form.set('file', new File([new Uint8Array(bytes)], filename, { type: mimeType }))
-      const headers = publicLogo ? { 'x-resource-image-response': 'id' } : undefined
-      const response = await request('upload', { method: 'POST', body: form, headers }, reference, publicLogo ? 75_000 : 25_000)
+      const headers = publicImage ? { 'x-resource-image-response': 'id' } : undefined
+      const response = await request('upload', { method: 'POST', body: form, headers }, reference, publicImage ? 75_000 : 25_000)
       const result = await response.json().catch(() => null)
       if (response.status !== 201) {
         const code = typeof result?.error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(result.error.code) ? result.error.code : ''
@@ -135,7 +137,7 @@ export function resourceImages(settings: NodeJS.ProcessEnv, send: typeof fetch =
       }
       const file = resourceImage(result?.file)
       const storage = result?.file?.storageProvider
-      const validStorage = publicLogo ? file?.imageId && storage === 'CLOUDFLARE_IMAGES'
+      const validStorage = publicImage ? file?.imageId && storage === 'CLOUDFLARE_IMAGES'
         : !file?.imageId && ['CLOUDFLARE_R2', 'LOCAL_PRIVATE'].includes(storage)
       if (!file || file.mimeType !== mimeType || file.size !== bytes.byteLength || result.file.visibility !== visibility || !validStorage) {
         throw new ResourceImageError(502, 'ยืนยันรูปที่อัปโหลดกับ ME Resource ไม่ได้ รหัสอ้างอิง ' + reference)

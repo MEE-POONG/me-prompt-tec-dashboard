@@ -198,7 +198,9 @@ export async function renderPersonnelEditor({ outlet, api, id, active, cancel, s
       const positionId = pickedPosition === unassignedLegacy || pickedPosition === originalPosition ? undefined : pickedPosition
       const email = typeof data.accountEmail === 'string' ? data.accountEmail.trim().toLowerCase() || null : undefined
       const accountEmail = email === (assignment?.account?.email ?? null) ? undefined : email
-      const result = await api<PersonnelRecord>(path, id ? 'PATCH' : 'POST', { details, submissionId, profilePhoto, positionId, accountEmail })
+      const result = await api<PersonnelRecord>(path, id ? 'PATCH' : 'POST', {
+        details, submissionId, profilePhoto, ...(profilePhoto && { profilePhotoPublic: true }), positionId, accountEmail,
+      })
       if (active()) await saved(result)
     } catch (error) { if (active()) feedback.textContent = messageOf(error) }
     finally {
