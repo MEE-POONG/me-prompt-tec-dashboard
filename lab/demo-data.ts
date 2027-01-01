@@ -69,6 +69,8 @@ export async function seedExamples(db: DatabaseClient, store: Store) {
     await add('ProjectContributor', contributor, { ...contributor, role: 'ออกแบบประสบการณ์ใช้งาน' })
     await named('Partner', 'สตูดิโอสมมติ (ตัวอย่าง)', {
       kind: 'organization', description: 'พันธมิตรด้านออกแบบและทดลองผลิตภัณฑ์ดิจิทัล', websiteUrl: 'https://studio.example.test', publishedAt: now,
+      registeredName: 'บริษัท สตูดิโอสมมติ จำกัด', registrationNumber: '0000000000000', contactName: 'ทีมประสานงานตัวอย่าง',
+      contactEmail: 'studio@example.test', contactAddress: '99 ถนนตัวอย่าง เขตตัวอย่าง 00000',
     })
     await named('Service', 'วางระบบงานทีม (ตัวอย่าง)', { description: 'รวบรวมข้อมูลและปรับกระบวนการทำงาน', icon: 'systems', publishedAt: now })
     const nodeOne = await named('NetworkNode', 'ทีมผลิตภัณฑ์ (ตัวอย่าง)', { description: 'ออกแบบและพัฒนาระบบ', publishedAt: now })

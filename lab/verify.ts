@@ -164,6 +164,38 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.deepEqual(storedFields((await req(records(name, id))).out), changed)
   })
 
+  await t.test('Partner | store optional organization details and validate the effective kind on edits', async () => {
+    const path = records('Partner', ids.Partner)
+    const fields = {
+      registeredName: 'บริษัท ทดสอบ จำกัด', registrationNumber: '0000000000001',
+      contactName: 'ผู้ประสานงานทดสอบ', contactEmail: 'partner@example.test',
+      contactPhone: '02-000-0000', contactAddress: '99 ถนนตัวอย่าง\nเขตตัวอย่าง 00000',
+    }
+    await req(records('Partner'), 'POST', { name: 'บุคคล', kind: 'individual', contactName: fields.contactName }, 422)
+    await req(path, 'PATCH', { contactName: fields.contactName }, 422)
+    const created = (await req(records('Partner'), 'POST', { name: 'องค์กรใหม่', kind: 'organization', ...fields }, 201)).out
+    for (const [key, value] of Object.entries(fields)) assert.equal(created[key], value)
+    await req(records('Partner', created.id), 'DELETE', undefined, 204)
+
+    const promoted = (await req(path, 'PATCH', { kind: 'organization', ...fields, contactEmail: ' PARTNER@EXAMPLE.TEST ' })).out
+    for (const [key, value] of Object.entries(fields)) assert.equal(promoted[key], value)
+    await req(path, 'PATCH', { contactEmail: 'invalid' }, 422)
+    await req(path, 'PATCH', { registrationNumber: '0'.repeat(65) }, 422)
+    assert.deepEqual((await req(path)).out, promoted)
+    await req(path, 'PATCH', { kind: 'individual', contactPhone: '02-000-0001' }, 422)
+    const cleared = (await req(path, 'PATCH', { contactPhone: ' ' })).out
+    assert.equal(cleared.contactPhone, null)
+    await req(path, 'PATCH', { kind: 'individual' })
+    await req(path, 'PATCH', { kind: 'organization' })
+    assert.equal((await req(path)).out.contactAddress, fields.contactAddress)
+
+    const legacy = (await req(records('Partner'), 'POST', { name: 'พันธมิตรเดิม' }, 201)).out
+    assert.equal(legacy.kind, null)
+    assert.equal(legacy.registeredName, null)
+    assert.equal((await req(records('Partner', legacy.id), 'PATCH', { name: 'ชื่อเดิมที่แก้ไข' })).out.name, 'ชื่อเดิมที่แก้ไข')
+    await req(records('Partner', legacy.id), 'DELETE', undefined, 204)
+  })
+
   await t.test('validation, unique indexes, relationships, filters and authorization', async () => {
     assert.equal((await req(records('Person') + '?q=%5B')).out.total, 1)
     const empty = (await req(records('Person') + '?q=%2E%2A')).out
@@ -259,8 +291,16 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     }
     await req(form, 'POST', { ...request, profilePhoto: Buffer.from('invalid photo').toString('base64') }, 422)
     const before = (await req(base)).out.total
+    const beforeUploads = nextFile
+    const beforeCleanup = removals.length
+    await req(form, 'POST', { ...request, positionId: '79eac341-33de-4fd2-8c36-0f3bbc143031' }, 422)
+    assert.equal((await req(base)).out.total, before)
+    assert.equal(nextFile, beforeUploads + 1)
+    assert.equal(removals.length, beforeCleanup + 1)
+    assert.ok(!stored.has(removals.at(-1)!))
     const [first, second] = await Promise.all([req(form, 'POST', request, 201), req(form, 'POST', request, 201)])
     assert.deepEqual(first.out, second.out)
+    assert.equal(nextFile, beforeUploads + 2)
     assert.match(first.out.id, /^[a-f0-9]{24}$/)
     assert.ok(!('code' in first.out) && !('type' in first.out.details))
     assert.ok(!('endDate' in first.out.details))
@@ -273,17 +313,40 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.equal(publicRow.positionName, 'บรรณาธิการ')
     assert.equal(publicRow.departmentName, 'เนื้อหา')
     assert.ok(!('personnelType' in publicRow) && !('personnelCode' in publicRow))
-    assert.ok(!('personnelDetails' in publicRow) && !('profilePhoto' in publicRow) && !('email' in publicRow))
-    const photo = await fetch(server.url + first.out.photoUrl, { headers: { cookie: cookie! } })
+    assert.ok(!('personnelDetails' in publicRow) && !('profilePhoto' in publicRow) && !('resourceImage' in publicRow) && !('email' in publicRow))
+    const persisted = await db.client.person.findUnique({ where: { id } })
+    const reference = persisted?.resourceImage as { id: string } | undefined
+    assert.equal(persisted?.profilePhoto, null)
+    assert.ok(reference)
+    const storedPhoto = stored.get(reference.id)
+    assert.ok(storedPhoto)
+    assert.deepEqual({ model: storedPhoto.model, record: storedPhoto.record, field: storedPhoto.field },
+      { model: 'Person', record: id, field: 'profilePhoto' })
+    const photoPath = server.url + first.out.photoUrl
+    const readPhoto = () => fetch(photoPath, { headers: { cookie: cookie! } })
+    assert.equal((await fetch(photoPath)).status, 401)
+    const photo = await readPhoto()
     assert.equal(photo.status, 200)
     assert.equal(photo.headers.get('Content-Type'), 'image/webp')
-    assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format, 'webp')
+    assert.deepEqual(new Uint8Array(await photo.arrayBuffer()), storedPhoto.bytes)
+    const legacy = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#88421b' } }).webp().toBuffer()
+    await db.client.person.update({ where: { id }, data: { resourceImage: null, profilePhoto: legacy } })
+    assert.deepEqual(Buffer.from(await (await readPhoto()).arrayBuffer()), legacy)
+    denyUpload = true
+    const failed = await req(path + '?personnel=1', 'PATCH', { details: { ...details, nickname: 'อัปโหลดล้มเหลว' }, profilePhoto: request.profilePhoto }, 503)
+    denyUpload = false
+    assert.match(failed.out.error, /ไม่อนุญาต IP/)
+    assert.deepEqual((await req(path + '?personnel=1')).out, first.out)
+    assert.deepEqual(Buffer.from(await (await readPhoto()).arrayBuffer()), legacy)
+    await req(path + '?personnel=1', 'PATCH', { details, profilePhoto: request.profilePhoto })
+    assert.deepEqual(new Uint8Array(await (await readPhoto()).arrayBuffer()), storedPhoto.bytes)
     const intern = { ...details, school: 'สถานศึกษาทดสอบ', major: 'ออกแบบ', studentCode: 'ST-1', endDate: '2026-06-30' }
     await req(path + '?personnel=1', 'PATCH', { details: { ...intern, endDate: '2026-05-31' } }, 422)
     const changed = (await req(path + '?personnel=1', 'PATCH', { details: intern, profilePhoto: null })).out
     assert.equal(changed.id, id)
     assert.equal(changed.details.school, intern.school)
     assert.equal(changed.photoUrl, null)
+    assert.equal((await db.client.person.findUnique({ where: { id } }))?.resourceImage, null)
     const contributor = { ...details, department: '', position: '', startDate: '' }
     await req(path + '?personnel=1', 'PATCH', { details: contributor })
     assert.equal((await req(path)).out.positionName, 'บรรณาธิการ')
@@ -376,9 +439,10 @@ test('CRUD และข้อจำกัดกับ Prisma และ mongoDBTE
     assert.deepEqual(document.data, { byteLength: 2 })
     await req(website + '/files/data', 'GET', undefined, 404)
     const count = stored.size
+    const cleaned = removals.length
     await req(records('ProjectImage'), 'POST', { id: ids.ProjectImage, projectId: ids.Project, data: examplePng }, 409)
     assert.equal(stored.size, count)
-    assert.equal(removals.length, 1)
+    assert.equal(removals.length, cleaned + 1)
     assert.equal((await req(records('ProjectImage', ids.ProjectImage))).out.resourceFileId, 'fixture-resource')
     const legacyId = 'c'.repeat(24)
     const bytes = Buffer.from(examplePng, 'base64')

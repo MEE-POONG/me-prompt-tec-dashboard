@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { unzipSync, strFromU8 } from 'fflate'
 import sharp from 'sharp'
 import { defaultGeneral } from './ui/management-contracts.ts'
+import { sampleRecords } from './ui/sample-records.ts'
 import { test } from 'node:test'
 import { startDatabase } from './database.ts'
 import { startApp } from './server.ts'
@@ -85,6 +86,23 @@ test('website edits and AI Express edits use their configured MongoDB databases'
   const session = await post('/api/account/setup', { firstName: 'Web', lastName: 'Editor', password: 'Editor-sync-2026' }, 200)
   assert.equal(session.dataSource, 'website')
   await post('/api/examples', {}, 404)
+  await t.test('local examples cover every dashboard page and leave the website partner list empty', async () => {
+    const get = async (path: string) => {
+      const response = await fetch(server.url + path, { headers: { Cookie: cookie } })
+      assert.equal(response.status, 200, path)
+      return response.json()
+    }
+    const children = new Set(['ProjectImage', 'ProjectContributor', 'InternshipCohortMember'])
+    const { models } = await get('/api/catalog') as { models: { name: string }[] }
+    const pages = ['overview', 'website-settings', 'organization', 'profile', 'management-reports', 'management-users',
+      'requests', 'management-settings', ...models.map(model => model.name).filter(name => !children.has(name))]
+    assert.deepEqual(Object.keys(sampleRecords).sort(), pages.sort())
+    for (const entries of Object.values(sampleRecords)) {
+      assert.equal(new Set(entries.map(entry => entry.title)).size, 2)
+      assert.ok(entries.every(entry => !('id' in entry) && entry.description && entry.detail))
+    }
+    assert.equal((await get('/api/records/Partner')).total, 0)
+  })
   await post('/api/records/WebsiteContent', { key: 'story.start', th: 'ข้อมูลเว็บไซต์' }, 201)
   await post('/api/records/AiExpressSoftware', { title: 'Sync tool', repo: 'test/sync-tool', sequence: 1 }, 201)
   const dept = await post('/api/manage/departments', { name: 'Design' }, 200)
@@ -480,6 +498,29 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     await member.call('/api/account/login', 'POST', { email: staff, password })
     const catalog = await member.call('/api/catalog')
     assert.deepEqual(catalog.models.map((model: RecordData) => model.name), ['Project'])
+    const emailQuery = '?email=' + encodeURIComponent(staff)
+    await member.call('/api/manage/user' + emailQuery, 'GET', undefined, 403)
+    await member.call('/api/manage/sessions' + emailQuery, 'GET', undefined, 403)
+    const details = await admin.call('/api/manage/user' + emailQuery)
+    assert.equal(details.email, staff)
+    assert.equal(details.permissionProfileName, 'Project writer')
+    assert.equal(details.personnelLinked, false)
+    for (const secret of ['passwordHash', 'googleSub', 'mailLease']) assert.ok(!Object.hasOwn(details, secret))
+    const current = await database.authClient.backofficeAccount.findUnique({ where: { email: staff } })
+    assert.ok(current)
+    for (const [digest, accountRevision, expiresAt, personnelStamp] of [
+      ['expired-session-fixture', current.revision, new Date(0), null],
+      ['old-revision-session-fixture', current.revision - 1, new Date(Date.now() + 60_000), null],
+      ['old-personnel-session-fixture', current.revision, new Date(Date.now() + 60_000), 'old-stamp'],
+    ] as const) {
+      await database.authClient.backofficeAccessSession.create({ data: { digest, email: staff, accountRevision, expiresAt, personnelStamp } })
+    }
+    const sessionHistory = await admin.call('/api/manage/sessions' + emailQuery)
+    assert.equal(sessionHistory.active.count, 1)
+    assert.ok(sessionHistory.active.nextExpiry)
+    assert.deepEqual(Object.keys(sessionHistory.active).sort(), ['count', 'nextExpiry'])
+    assert.ok(sessionHistory.rows.length > 0)
+    assert.ok(sessionHistory.rows.every((event: RecordData) => event.target === staff && event.action === 'login'))
     await member.call('/api/records/Person', 'GET', undefined, 403)
     await member.call('/api/records/Project', 'POST', { title: 'Blocked publication', slug: 'blocked-publication', publishedAt: '2025-01-10T00:00:00.000Z' }, 403)
     await member.call('/api/records/Project', 'POST', { title: 'Allowed draft', slug: 'allowed-draft' }, 201)
@@ -508,6 +549,12 @@ test('account lifecycle uses MongoDB and blocks data until first-time setup comp
     assert.ok(logs.rows.some((row: RecordData) => row.action === 'accountUpdate'))
     assert.ok(logs.rows.some((row: RecordData) => row.action === 'reset'))
     assert.ok(logs.rows.some((row: RecordData) => row.action === 'sessionRevoke'))
+    const afterRevoke = await admin.call('/api/manage/sessions' + emailQuery)
+    assert.deepEqual(afterRevoke.active, { count: 0, nextExpiry: null })
+    assert.equal(afterRevoke.rows[0].action, 'sessionRevoke')
+    const accountHistory = await admin.call('/api/manage/audit?scope=account&target=' + encodeURIComponent(staff))
+    assert.ok(accountHistory.rows.some((row: RecordData) => row.action === 'accountUpdate'))
+    assert.ok(accountHistory.rows.every((row: RecordData) => row.action !== 'login' && row.action !== 'sessionRevoke'))
   })
 
   await t.test('management settings persist and live reports compare, filter and export real records', async () => {

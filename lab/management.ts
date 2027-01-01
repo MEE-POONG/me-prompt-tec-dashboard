@@ -10,6 +10,7 @@ import { defaultPreferences, preferenceOptions, profileSkillLimit, type GeneralS
 
 const pageSize = 20
 const statuses = ['pending', 'approved', 'suspended']
+const sessionEvents = ['login', 'sessionRevoke']
 type Auth = Awaited<ReturnType<typeof createAccountAuth>>
 type Query = {
   auth: Auth; actor: AuthenticatedAccount; db: DatabaseClient; url: URL; origin: string
@@ -58,6 +59,14 @@ async function readProfileAvatar(value: unknown) {
 }
 const object = (value: unknown): value is RecordData => !!value && typeof value === 'object' && !Array.isArray(value)
 const readPage = (url: URL) => Math.max(1, Math.min(10000, Number.parseInt(url.searchParams.get('page') ?? '', 10) || 1))
+
+async function auditPage(db: DatabaseClient, where: RecordData, page: number) {
+  const [rows, total] = await Promise.all([
+    db.backofficeAudit.findMany({ where, orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
+    db.backofficeAudit.count({ where }),
+  ])
+  return { rows, total, page, size: pageSize }
+}
 
 function preferences(value: unknown): Preferences {
   if (!object(value) || Object.keys(value).some(key => !Object.hasOwn(defaultPreferences, key))) return fail(422, 'การตั้งค่าไม่ถูกต้อง')
@@ -212,15 +221,44 @@ export async function manage({ auth, actor, db, url, origin, method, body, can, 
   if (endpoint === 'audit' && isRead) {
     if (!admin) requireSettings()
     const target = url.searchParams.get('target')
-    const where = !admin ? { target: actor.email } : target ? { target: readEmail(target) } : {}
-    const [rows, total] = await Promise.all([
-      db.backofficeAudit.findMany({ where, orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }], skip, take: pageSize }),
-      db.backofficeAudit.count({ where }),
-    ])
-    return { rows: admin ? rows : rows.map(row => ({ ...row, actor: row.actor === actor.email ? row.actor : '', detail: '' })), total, page, size: pageSize }
+    const where = {
+      ...(!admin ? { target: actor.email } : target ? { target: readEmail(target) } : {}),
+      ...(url.searchParams.get('scope') === 'account' && { action: { notIn: sessionEvents } }),
+    }
+    const result = await auditPage(db, where, page)
+    return admin ? result : { ...result, rows: result.rows.map(row => ({ ...row, actor: row.actor === actor.email ? row.actor : '', detail: '' })) }
   }
 
   requireOwner()
+  if (endpoint === 'user' && isRead) {
+    const email = readEmail(url.searchParams.get('email'))
+    const account = await db.backofficeAccount.findUnique({ where: { email }, select: {
+      email: true, firstName: true, lastName: true, role: true, status: true, onboardingRequired: true,
+      requestedAt: true, lastLoginAt: true, temporaryUntil: true, permissionProfile: true,
+    } })
+    if (!account) return fail(404, 'ไม่พบบัญชี')
+    const personnel = await auth.personnelFor(email)
+    const profile = account.permissionProfile && !personnel.linked ? await db.backofficePermissionProfile.findUnique({
+      where: { id: account.permissionProfile }, select: { name: true },
+    }) : null
+    return {
+      email, firstName: account.firstName, lastName: account.lastName, role: account.role, status: account.status,
+      onboardingRequired: account.onboardingRequired, requestedAt: account.requestedAt, lastLoginAt: account.lastLoginAt,
+      temporaryUntil: account.onboardingRequired ? account.temporaryUntil ?? null : null,
+      permissionProfileName: profile?.name ?? null, personnelLinked: personnel.linked,
+      personnelBlocked: personnel.blocked, department: personnel.department, position: personnel.position?.name ?? null,
+    }
+  }
+  if (endpoint === 'sessions' && isRead) {
+    const email = readEmail(url.searchParams.get('email'))
+    const account = await db.backofficeAccount.findUnique({ where: { email }, select: { email: true, role: true, status: true, revision: true } })
+    if (!account) return fail(404, 'ไม่พบบัญชี')
+    const [history, active] = await Promise.all([
+      auditPage(db, { target: email, action: { in: sessionEvents } }, page),
+      auth.activeSessions(account),
+    ])
+    return { ...history, active }
+  }
   if (endpoint === 'users' && isRead) {
     const q = escapeRegex(clean(url.searchParams.get('q')).slice(0, 100))
     const status = url.searchParams.get('status')

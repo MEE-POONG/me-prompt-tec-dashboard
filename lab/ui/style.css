@@ -230,6 +230,7 @@ a.metric:hover{border-color:var(--control-stroke);box-shadow:0 8px 23px var(--sh
 .page-head p{margin-top:.3rem}
 .page-head:has(.website-actions)>div:first-child{flex:1 1 28rem;max-width:44rem}
 .website-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem}
+.website-actions>a.button{text-decoration:none}
 .settings-link{display:flex;align-items:center;gap:1rem;min-height:96px;padding:1.15rem 1.35rem;text-decoration:none}
 .settings-link + .settings-link{border-top:1px solid var(--stroke)}
 .settings-link:hover{background:var(--surface-tint)}
@@ -266,7 +267,11 @@ td:first-child{font-weight:650}
 .record-footer .pager{padding:0;flex-wrap:wrap;justify-content:flex-start}
 .filters .record-view-option{margin-inline-start:auto}
 .record-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1rem;padding:1rem}
-.record-cards.project-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))}
+.project-cards{
+  --project-card-gap:.75rem;
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,max(15rem,calc((100% - 3 * var(--project-card-gap)) / 4))),1fr));
+  gap:var(--project-card-gap);
+}
 .record-card{min-width:0;overflow:hidden;border:1px solid var(--stroke);border-radius:.85rem;display:flex;flex-direction:column}
 .record-card-body{padding:1rem;display:flex;flex-direction:column;gap:.7rem;flex:1;min-width:0}
 .record-card-title{display:flex;align-items:center;justify-content:space-between;gap:.55rem}
@@ -276,9 +281,31 @@ td:first-child{font-weight:650}
 .record-card dl>div{display:grid;grid-template-columns:minmax(6rem,auto) minmax(0,1fr);gap:.45rem}
 .record-card dt,.position-copy small{color:var(--muted);font-size:.84rem}
 .record-card .row-actions{margin-top:auto;justify-content:flex-start;flex-wrap:wrap}
+.page-samples{margin-bottom:1rem}
+.page-samples summary{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:1rem;font-weight:700;cursor:pointer;list-style:none}
+.page-samples summary::-webkit-details-marker{display:none}
+.page-samples summary:focus-visible{outline-offset:-4px}
+.page-samples[open] summary{padding-bottom:.3rem}
+.page-samples[open] summary .icon{transform:rotate(90deg)}
+.page-samples>p{padding-inline:1rem;font-size:.93rem}
+.page-samples .record-card{background:var(--paper)}
+.page-samples small{display:flex;align-items:center;gap:.5rem;font-weight:650;color:var(--blue)}
+.page-samples .record-card-body{gap:.4rem}
+.page-samples .record-card-body>span{overflow-wrap:anywhere;font-size:.88rem;color:var(--muted)}
 .position-copy{display:inline-grid;gap:.12rem;line-height:1.35;vertical-align:middle}
 .position-copy strong,.position-copy small{overflow-wrap:anywhere}
-.project-cards .project-card-cover{display:grid;width:100%;aspect-ratio:16/9;height:auto;border:0;border-radius:0}
+.project-cards .project-card-cover{display:grid;width:100%;aspect-ratio:16/9;height:auto;max-block-size:10.5rem;border:0;border-radius:0}
+.project-cards .record-card-body{padding:.8rem;gap:.5rem}
+.project-cards .record-card-title{align-items:flex-start}
+.project-cards .record-card-title h2{margin-block:.25rem;font-size:1.08rem}
+.project-cards .star-button{flex:none;padding:0;line-height:1}
+.project-cards .record-card-body>p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.project-cards .row-actions{width:100%;padding-block-start:.25rem}
+.project-cards .row-membership{max-width:100%;padding:.4rem .55rem;white-space:normal;text-align:start}
+.project-card-placeholder{min-block-size:11rem}
+.project-card-placeholder .skeleton:first-child{width:55%;margin-block:.55rem}
+.project-card-placeholder .skeleton:nth-child(3){width:78%}
+.project-card-placeholder .skeleton:last-child{width:64%;height:2.3rem;margin-block-start:auto}
 .project-table-cover{width:clamp(7rem,18vw,15rem);height:auto;aspect-ratio:16/9;flex:none}
 .project-cover-empty{display:grid;place-items:center;color:var(--muted);background:var(--canvas,var(--stroke))}
 .project-cover-empty svg{width:2rem;height:2rem}
@@ -296,7 +323,8 @@ td:first-child{font-weight:650}
 .writing-bullet{padding-inline-start:.65rem}
 .project-gallery .record-images{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.7rem}
 .project-gallery .gallery-item .record-image,.project-gallery .record-images>.record-image{width:100%;height:auto;aspect-ratio:4/3}
-.project-gallery .album-picker{display:grid;gap:.35rem;margin-top:.75rem}
+.project-gallery .album-picker{display:grid;grid-template-columns:minmax(0,1fr);gap:.35rem;margin-top:.75rem}
+.project-gallery .album-picker input{width:100%;min-width:0}
 .album-pending{font-size:.86rem;overflow-wrap:anywhere;color:var(--muted)}
 .detail dd>.record-images>.record-image{max-width:100%}
 @media(max-width:520px){.filters .record-view-option{margin-inline-start:0}.project-table-cover{width:7rem}.record-card dl>div{grid-template-columns:1fr;gap:.1rem}}
@@ -325,12 +353,25 @@ dialog header p:empty{display:none}
 .x{width:39px;height:39px;flex:none;font-size:1.3rem;line-height:1;padding:0}
 .fields,.detail{padding:1rem 1.15rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem 1rem}
 .fields label,.field-label{display:grid;gap:.24rem;font-weight:650}
+.fields>label{align-content:start;min-width:0}
+.fields>label>:is(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select){block-size:2.875rem}
+#dialog .fields{--field-hint-line:1.2rem}
+#dialog .fields>label>small{font-size:.8rem;line-height:var(--field-hint-line);overflow-wrap:anywhere}
+#dialog .fields>label:has(>:is(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea)):not(:has(>small))::after{
+  content:"";
+  block-size:var(--field-hint-line);
+}
+#dialog .fields>label>.record-image{order:1}
 .fields label.full,.detail div.full{grid-column:1/-1}
 .fields textarea{min-height:6rem;resize:vertical}
 .fields label.check{display:flex;align-items:center;gap:.5rem;min-height:2.65rem}
 .fields input,.fields select{width:100%;min-width:0}
 .fields input[type=checkbox]{width:auto}
 .fields small{font-weight:400;color:var(--muted)}
+.partner-organization{margin:0;padding:.7rem .85rem .2rem;border:1px solid var(--stroke);border-radius:var(--radius)}
+.partner-organization legend{padding-inline:.35rem;color:var(--ink);font-weight:700}
+.partner-organization>p{margin:0 0 .7rem;color:var(--muted);font-size:.85rem}
+#dialog .partner-organization>.fields{padding:0;--field-hint-line:0rem}
 .person-field{display:grid;gap:.24rem;min-width:0;align-self:start}
 .person-field>label{display:block}
 .person-field>small a{color:var(--blue);text-underline-offset:.16em}
@@ -360,6 +401,10 @@ dialog header p:empty{display:none}
 .record-avatar-large{width:5rem;height:5rem;border-radius:50%}
 .record-avatar-large>img{object-fit:cover}
 .record-skeleton-thumb{width:2.65rem;height:2.35rem}
+.personnel-records{--personnel-avatar-size:clamp(48px,6vw,64px)}
+.personnel-records :is(.person-avatar,.record-skeleton-thumb){width:var(--personnel-avatar-size);height:var(--personnel-avatar-size);border-radius:50%}
+.personnel-records .person-avatar{font-size:1.35rem}
+.personnel-records .person-profile .skeleton+.skeleton{flex:1}
 .person-detail-photo{padding:1rem 1.15rem 0}
 .editor-saved-image{grid-column:1/-1}
 .project-gallery{border-top:1px solid var(--stroke);padding:.8rem 1.15rem 1rem}
@@ -708,7 +753,14 @@ input:hover:not(:disabled),select:hover:not(:disabled),textarea:hover:not(:disab
 .management-panel td small{color:var(--muted)}
 .management-tabs{display:flex;flex-wrap:wrap;gap:.5rem;padding:.85rem 1rem;border-bottom:1px solid var(--stroke)}
 .management-tabs :is(button,a){text-decoration:none}
-.management-tabs button[aria-pressed=true]{border-color:var(--focus);color:var(--blue);background:var(--surface-tint);font-weight:700}
+.management-tabs button:is([aria-pressed=true],[aria-selected=true]){border-color:var(--focus);color:var(--blue);background:var(--surface-tint);font-weight:700}
+.account-activity table{white-space:normal;table-layout:fixed}
+.account-activity :is(th,td){overflow-wrap:anywhere;vertical-align:top}
+.account-activity :is(th,td):last-child{position:static;box-shadow:none}
+.account-activity td small{color:var(--muted)}
+.account-activity .panel-head h3{margin:0;font-size:1rem}
+.account-activity-skeleton{display:grid;gap:.65rem;padding:1rem 1.15rem}
+.account-activity-skeleton .skeleton{height:2.5rem}
 .management-note{padding:.85rem 1rem}
 .management-actions{display:flex;flex-wrap:wrap;gap:.45rem}
 .management-eyebrow{font-size:.72rem;font-weight:700;letter-spacing:.12em;color:var(--muted);margin:0 0 .45rem}
@@ -724,8 +776,11 @@ input:hover:not(:disabled),select:hover:not(:disabled),textarea:hover:not(:disab
 .position-grants h3{margin:.2rem 0 .3rem;font-size:1rem}
 .position-grants p{margin:0 0 .65rem;color:var(--muted);font-size:.89rem}
 .position-grants .permission-matrix{border:1px solid var(--stroke);border-radius:8px}
-.organization-filters select{max-width:min(23rem,75vw)}
-.organization-panel .row-actions{justify-content:flex-start}
+.organization-layout{display:grid;min-width:0;gap:1rem}
+.organization-layout .panel-head p{margin:.2rem 0 0;overflow-wrap:anywhere}
+.organization-layout th[scope=row]{white-space:normal;overflow-wrap:anywhere;background:transparent}
+.organization-select{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start}
+.organization-select[aria-pressed=true]{border-color:var(--focus);color:var(--blue);background:var(--surface-tint)}
 .personal-profile{display:grid;grid-template-columns:minmax(0,2fr) minmax(15rem,1fr);align-items:start;gap:1rem}
 .personal-profile .panel{min-width:0}
 .profile-photo{display:flex;align-items:center;gap:1rem;margin:0 1.15rem;padding:.45rem 0 1rem;border-bottom:1px solid var(--stroke)}
@@ -862,6 +917,7 @@ input:hover:not(:disabled),select:hover:not(:disabled),textarea:hover:not(:disab
   .settings-preview{grid-template-columns:1fr}
 }
 @media print{
+  .page-samples{display:none}
   body:has(.report-results){background:white;color:black}
   body:has(.report-results) :is(#sidebar,.shell-top,.skip,#notice,.report-filters,.report-chart-panel .management-actions,.report-chart-panel .filters,.report-period-control,.report-table,.report-pager,.report-results .filters){display:none!important}
   body:has(.report-results) .layout{display:block}

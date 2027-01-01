@@ -60,6 +60,7 @@ model Person {
   /// ข้อมูลส่วนตัวและประวัติการทำงาน ตำแหน่งหลักอ้างอิงจาก positionId
   personnelDetails Json?
   profilePhoto Bytes?
+  resourceImage Json?
   profilePhotoUpdatedAt DateTime?
   isStaff      Boolean                 @default(false)
   positionId   String?
@@ -175,6 +176,13 @@ model Partner {
   logoAlt      String    @default("")
   websiteUrl   String?
   description  String    @default("")
+  // Organization details are managed by the backoffice and excluded from the website client schema.
+  registeredName     String?
+  registrationNumber String?
+  contactName        String?
+  contactEmail       String?
+  contactPhone       String?
+  contactAddress     String?
   displayOrder Int       @default(0)
   publishedAt  DateTime?
   updatedAt    DateTime  @updatedAt

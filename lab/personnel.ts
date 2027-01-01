@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import type { Collection, DatabaseClient, DatabaseTransaction, StoredPosition } from './database-types.ts'
 import { validateGrants } from './permissions.ts'
-import { rasterMime } from './resource-images.ts'
+import { rasterMime, removeUnattachedImage, type ResourceImages } from './resource-images.ts'
 import { maxFileBase64Length, maxFileBytes, type RecordData } from './ui/contracts.ts'
 import type { PermissionResource } from './ui/management-contracts.ts'
 import { validatePersonnel, type PersonnelDetails, type PersonnelOptions, type PersonnelRecord } from './ui/personnel-contracts.ts'
@@ -66,8 +66,9 @@ export async function getPersonnel(people: Collection<RecordData>, id: string) {
   return personnelRecord(row)
 }
 
-export async function savePersonnel({ db, people, actor, id, input, accountEmail }: {
+export async function savePersonnel({ db, people, actor, id, input, accountEmail, resource }: {
   db: DatabaseClient; people: (db: DatabaseTransaction) => Collection<RecordData>; actor: string; id?: string; input: unknown; accountEmail?: string | null
+  resource: ResourceImages | undefined
 }) {
   const body = object(input)
   const details = validatePersonnel(body?.details)
@@ -85,11 +86,20 @@ export async function savePersonnel({ db, people, actor, id, input, accountEmail
     if (saved) return retry(saved)
   }
   const portrait = await preparePortrait(body?.profilePhoto)
-  const photo = portrait === undefined ? {} : { profilePhoto: portrait, profilePhotoUpdatedAt: portrait ? new Date() : null }
+  if (id && portrait && resource && !await people(db).findUnique({ where, select: { id: true } })) {
+    throw new PersonnelError(404, 'ไม่พบบุคลากร')
+  }
+  const uploaded = portrait && resource ? await resource.upload({
+    bytes: portrait, mimeType: 'image/webp', filename: 'profile-photo.webp', modelName: 'Person', recordId, fieldName: 'profilePhoto',
+  }) : null
+  const photo = portrait === undefined ? {} : {
+    profilePhoto: uploaded ? null : portrait, resourceImage: uploaded, profilePhotoUpdatedAt: portrait ? new Date() : null,
+  }
   const profileName = (value: PersonnelDetails) => value.firstName + ' ' + value.lastName
-  if (!id) {
-    try {
-      return await db.$transaction(async tx => {
+  try {
+    return await db.$transaction(async tx => {
+      const delegate = people(tx)
+      if (!id) {
         const data: RecordData = {
           id: recordId, slug: 'person-' + recordId, displayName: profileName(details), title: details.position,
           personnelDetails: { details, submission, actor }, ...photo,
@@ -99,32 +109,33 @@ export async function savePersonnel({ db, people, actor, id, input, accountEmail
           if (body.positionId) { details.department = ''; details.position = '' }
         }
         await applyPosition(tx, data)
-        const row = await people(tx).create({ select: staffSelect, data })
+        const row = await delegate.create({ select: staffSelect, data })
         if (accountEmail) await linkPersonnel(tx, recordId, accountEmail)
         return personnelRecord(row)
-      })
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'P2002') {
-        const saved = await people(db).findUnique({ where, select: staffSelect })
-        if (saved) return retry(saved)
       }
-      throw error
+      const previous = await delegate.findUnique({ where, select: staffSelect })
+      if (!previous) throw new PersonnelError(404, 'ไม่พบบุคลากร')
+      const saved = object(previous.personnelDetails)
+      const priorDetails = saved?.details as PersonnelDetails | undefined
+      details.department = priorDetails?.department ?? ''
+      details.position = priorDetails?.position ?? ''
+      const row = await delegate.update({ where, select: staffSelect, data: {
+        ...(priorDetails && previous.displayName === profileName(priorDetails) && { displayName: profileName(details) }),
+        personnelDetails: { ...saved, details }, ...photo,
+      } })
+      return personnelRecord(row)
+    })
+  } catch (error) {
+    if (uploaded && resource) {
+      await removeUnattachedImage(resource, uploaded, async () =>
+        (await people(db).findUnique({ where, select: { resourceImage: true } }))?.resourceImage)
     }
+    if (!id && error instanceof Error && 'code' in error && error.code === 'P2002') {
+      const saved = await people(db).findUnique({ where, select: staffSelect })
+      if (saved) return retry(saved)
+    }
+    throw error
   }
-  return db.$transaction(async tx => {
-    const delegate = people(tx)
-    const previous = await delegate.findUnique({ where, select: staffSelect })
-    if (!previous) throw new PersonnelError(404, 'ไม่พบบุคลากร')
-    const saved = object(previous.personnelDetails)
-    const priorDetails = saved?.details as PersonnelDetails | undefined
-    details.department = priorDetails?.department ?? ''
-    details.position = priorDetails?.position ?? ''
-    const row = await delegate.update({ where, select: staffSelect, data: {
-      ...(priorDetails && previous.displayName === profileName(priorDetails) && { displayName: profileName(details) }),
-      personnelDetails: { ...saved, details }, ...photo,
-    } })
-    return personnelRecord(row)
-  })
 }
 
 const personIdPattern = /^[a-f0-9]{24}$/

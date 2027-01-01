@@ -69,6 +69,12 @@ export type ManagedUser = {
   profileRevision: number
   onboardingRequired: boolean; protected: boolean; mailAllowed: boolean
 }
+export type ManagedUserDetail = Pick<ManagedUser, 'firstName' | 'lastName' | 'email' | 'status' | 'role' |
+  'requestedAt' | 'lastLoginAt' | 'onboardingRequired'> & {
+  temporaryUntil: string | null; permissionProfileName: string | null
+  personnelLinked: boolean; personnelBlocked: boolean; department: string | null; position: string | null
+}
+export type SessionSummary = { count: number; nextExpiry: string | null }
 export type AuditEvent = { id: string; actor: string; target: string; action: string; occurredAt: string; detail: string }
 export const auditLabels: Record<string, string> = {
   login: 'เริ่มเซสชัน', approve: 'อนุมัติบัญชี', invite: 'เพิ่มบัญชี', accountUpdate: 'แก้ไขบัญชี',

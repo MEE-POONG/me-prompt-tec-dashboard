@@ -2,8 +2,8 @@ import { roleName } from './account-ui.js'
 import type { Api, Role } from './contracts.js'
 import { actionButton, element, icon, messageOf } from './dom.js'
 import {
-  auditLabels, permissionLabels, type AuditEvent, type Grant, type ManagedUser,
-  type Permission, type PermissionProfile, type PermissionResource, type ProfileRole,
+  auditLabels, permissionLabels, type AuditEvent, type Grant, type ManagedUser, type ManagedUserDetail,
+  type Permission, type PermissionProfile, type PermissionResource, type ProfileRole, type SessionSummary,
 } from './management-contracts.js'
 
 export const html = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
@@ -12,6 +12,7 @@ const roles = ['viewer', 'editor'] as const
 const permissions = Object.keys(permissionLabels) as Permission[]
 const format = (value?: string | null) => value ? new Date(value).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
 type Page<T> = { rows: T[]; total: number; page: number; size: number }
+type ActivityPage = Page<AuditEvent> & { active?: SessionSummary }
 export type ManagementDialog = {
   api: Api
   dialog: HTMLDialogElement
@@ -90,28 +91,115 @@ export const readGrants = (data: FormData, resources: PermissionResource[]): Gra
   resource: key, actions: permissions.filter(action => data.has(key + ':' + action)),
 })).filter(row => row.actions.length)
 
-export function renderAudit(outlet: HTMLElement, api: Api, target = '') {
+const detailItems = (items: [string, unknown][]) => '<dl class="detail">' + items.map(([label, value]) =>
+  '<div><dt>' + html(label) + '</dt><dd>' + html(value || value === 0 ? value : '—') + '</dd></div>').join('') + '</dl>'
+
+const activityLoading = (label: string) => '<p class="sr-only" role="status">' + label + '</p>' +
+  '<div class="account-activity-skeleton" aria-hidden="true">' + '<span class="skeleton"></span>'.repeat(4) + '</div>'
+
+function loadFailure(outlet: HTMLElement, cause: unknown, retry: () => void) {
+  outlet.innerHTML = '<div class="message"><p class="error" role="alert">' + html(messageOf(cause)) +
+    '</p><button type="button">ลองอีกครั้ง</button></div>'
+  element<HTMLButtonElement>('button', outlet).onclick = retry
+}
+
+function renderActivity(outlet: HTMLElement, read: (page: number) => Promise<ActivityPage>, accountOnly = false) {
   let page = 1
   async function load() {
-    outlet.innerHTML = '<div class="message" role="status">กำลังโหลดประวัติ</div>'
+    outlet.setAttribute('aria-busy', 'true')
+    if (!outlet.hasChildNodes() || outlet.querySelector('[role=alert]')) outlet.innerHTML = activityLoading('กำลังโหลดประวัติ')
     try {
-      const query = new URLSearchParams({ page: String(page), ...(target && { target }) })
-      const { rows, total, size } = await api<Page<AuditEvent>>('/api/manage/audit?' + query)
-      outlet.innerHTML = rows.length ? '<div class="table-wrap"><table><thead><tr><th scope="col">เวลา</th><th scope="col">เหตุการณ์</th>' +
-        '<th scope="col">ผู้ดำเนินการ</th><th scope="col">บัญชีหรือรายการ</th></tr></thead><tbody>' + rows.map(row =>
-        '<tr><td>' + html(format(row.occurredAt)) + '</td><td>' + html(auditLabels[row.action] ?? row.action) +
-        (row.detail ? '<br><small>' + html(row.detail) + '</small>' : '') + '</td><td>' + html(row.actor || '—') +
-        '</td><td>' + html(row.target || '—') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="message">ยังไม่มีประวัติ</div>'
+      const { rows, total, size, active } = await read(page)
+      if (!outlet.isConnected) return
+      const sessions = active ? detailItems([
+        ['เซสชันที่ยังใช้งานได้', active.count], ['เซสชันถัดไปหมดอายุ', format(active.nextExpiry)],
+      ]) + '<div class="panel-head"><h3>ประวัติเซสชัน</h3></div>' : ''
+      const table = '<div class="table-wrap"><table><thead><tr><th scope="col">เวลา</th><th scope="col">เหตุการณ์</th>' +
+        '<th scope="col">ผู้ดำเนินการ</th>' + (accountOnly ? '' : '<th scope="col">บัญชีหรือรายการ</th>') + '</tr></thead><tbody>' + rows.map(row => {
+        const detail = active && row.action === 'sessionRevoke' && /^\d+$/.test(row.detail) ? row.detail + ' เซสชัน' : row.detail
+        return '<tr><td>' + html(format(row.occurredAt)) + '</td><td>' + html(auditLabels[row.action] ?? row.action) +
+          (detail ? '<br><small>' + html(detail) + '</small>' : '') + '</td><td>' + html(row.actor || '—') +
+          '</td>' + (accountOnly ? '' : '<td>' + html(row.target || '—') + '</td>') + '</tr>'
+      }).join('') + '</tbody></table></div>'
+      outlet.innerHTML = sessions + (rows.length ? table : '<div class="message">' + (active ? 'ยังไม่มีประวัติเซสชัน' : 'ยังไม่มีประวัติ') + '</div>')
       if (total > size) {
         outlet.insertAdjacentHTML('beforeend', '<div class="pager"><span>หน้า ' + page + '</span><div class="management-actions">' +
           '<button type="button" data-prev' + (page === 1 ? ' disabled' : '') + '>ก่อนหน้า</button><button type="button" data-next' +
           (page * size >= total ? ' disabled' : '') + '>ถัดไป</button></div></div>')
-        element<HTMLButtonElement>('[data-prev]', outlet).onclick = () => { page--; void load() }
-        element<HTMLButtonElement>('[data-next]', outlet).onclick = () => { page++; void load() }
+        element<HTMLButtonElement>('[data-prev]', outlet).onclick = () => { if (outlet.getAttribute('aria-busy') === 'false') { page--; void load() } }
+        element<HTMLButtonElement>('[data-next]', outlet).onclick = () => { if (outlet.getAttribute('aria-busy') === 'false') { page++; void load() } }
       }
-    } catch (cause) { outlet.innerHTML = error(cause) }
+    } catch (cause) { if (outlet.isConnected) loadFailure(outlet, cause, load) }
+    finally { outlet.setAttribute('aria-busy', 'false') }
   }
   void load()
+}
+
+export function renderAudit(outlet: HTMLElement, api: Api, target = '') {
+  renderActivity(outlet, page => {
+    const query = new URLSearchParams({ page: String(page), ...(target && { target, scope: 'account' }) })
+    return api<ActivityPage>('/api/manage/audit?' + query)
+  }, Boolean(target))
+}
+
+function showAccountDetails(ui: ManagementDialog, user: ManagedUser) {
+  const name = [user.firstName, user.lastName].filter(Boolean).join(' ').trim()
+  ui.showDialog('ข้อมูลบัญชี ' + (name || user.email), name ? user.email : '')
+  const outlet = element('#dialog-body', ui.dialog)
+  const sections = [
+    ['overview', 'รายละเอียดบัญชี'], ['sessions', 'เซสชัน'], ['history', 'ประวัติบัญชี'],
+  ]
+  outlet.innerHTML = '<div class="management-tabs" role="tablist" aria-label="ข้อมูลบัญชี">' + sections.map(([key, label]) =>
+    '<button type="button" id="account-tab-' + key + '" role="tab" aria-controls="account-panel-' + key + '">' + label + '</button>').join('') + '</div>' +
+    sections.map(([key]) => '<div class="account-activity" role="tabpanel" id="account-panel-' + key + '" aria-labelledby="account-tab-' + key + '" tabindex="0" hidden></div>').join('')
+  const tabs = [...outlet.querySelectorAll<HTMLButtonElement>('[role=tab]')]
+  const panels = [...outlet.querySelectorAll<HTMLElement>('[role=tabpanel]')]
+
+  async function overview(panel: HTMLElement) {
+    panel.setAttribute('aria-busy', 'true')
+    panel.innerHTML = activityLoading('กำลังโหลดรายละเอียดบัญชี')
+    try {
+      const account = await ui.api<ManagedUserDetail>('/api/manage/user?' + new URLSearchParams({ email: user.email }))
+      if (!panel.isConnected) return
+      const access = account.personnelBlocked ? 'ระงับการเข้าถึงจากข้อมูลบุคลากร' :
+        account.personnelLinked ? account.position ? 'ตามตำแหน่ง' : 'ผูกบุคลากรแล้ว รอกำหนดตำแหน่ง' : account.permissionProfileName || 'ตามบทบาท'
+      panel.innerHTML = detailItems([
+        ['ชื่อ–นามสกุล', [account.firstName, account.lastName].filter(Boolean).join(' ')], ['อีเมล', account.email],
+        ['สถานะบัญชี', stateLabel[account.status] ?? account.status], ['บทบาทบัญชี', roleName(account.role)],
+        ['แผนก', account.department], ['ตำแหน่ง', account.position],
+        ['สิทธิ์ที่ใช้', access], ['ตั้งค่าบัญชีครั้งแรก', account.onboardingRequired ? 'รอตั้งค่า' : 'เรียบร้อย'],
+        ['สร้างบัญชี', format(account.requestedAt)], ['เข้าสู่ระบบล่าสุด', format(account.lastLoginAt)],
+        ...(account.temporaryUntil ? [['รหัสผ่านชั่วคราวหมดอายุ', format(account.temporaryUntil)] as [string, string]] : []),
+      ])
+    } catch (cause) { if (panel.isConnected) loadFailure(panel, cause, () => { void overview(panel) }) }
+    finally { panel.setAttribute('aria-busy', 'false') }
+  }
+
+  function open(index: number) {
+    for (const [i, tab] of tabs.entries()) {
+      tab.setAttribute('aria-selected', String(i === index))
+      tab.tabIndex = i === index ? 0 : -1
+      panels[i].hidden = i !== index
+    }
+    const panel = panels[index]
+    if (panel.hasChildNodes()) return
+    if (index === 0) void overview(panel)
+    else if (index === 1) renderActivity(panel, page => ui.api<ActivityPage>('/api/manage/sessions?' +
+      new URLSearchParams({ email: user.email, page: String(page) })), true)
+    else renderAudit(panel, ui.api, user.email)
+  }
+  for (const [index, tab] of tabs.entries()) {
+    tab.onclick = () => open(index)
+    tab.onkeydown = event => {
+      const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }
+      const selected = next[event.key as keyof typeof next]
+      if (selected === undefined) return
+      event.preventDefault()
+      open(selected)
+      tabs[selected].focus()
+    }
+  }
+  open(0)
 }
 
 function renderProfiles(outlet: HTMLElement, ui: ManagementDialog) {
@@ -250,16 +338,7 @@ export function renderUsers(main: HTMLElement, ui: ManagementDialog) {
 
     function action(key: string, user: ManagedUser) {
       if (key === 'edit') { void edit(user); return }
-      if (key === 'detail') {
-        ui.showDialog('ข้อมูลบัญชี', user.email)
-        const body = element('#dialog-body', ui.dialog)
-        body.innerHTML = '<dl class="detail"><div><dt>ชื่อ</dt><dd>' + html([user.firstName, user.lastName].filter(Boolean).join(' ') || '—') +
-          '</dd></div><div><dt>สถานะและบทบาท</dt><dd>' + html((stateLabel[user.status] ?? user.status) + ' · ' + roleName(user.role)) +
-          '</dd></div><div><dt>สร้างบัญชี</dt><dd>' + html(format(user.requestedAt)) +
-          '</dd></div><div><dt>เข้าสู่ระบบล่าสุด</dt><dd>' + html(format(user.lastLoginAt)) + '</dd></div></dl><div data-history></div>'
-        renderAudit(element('[data-history]', body), ui.api, user.email)
-        return
-      }
+      if (key === 'detail') { showAccountDetails(ui, user); return }
       const reset = key === 'reset'
       formDialog(ui, reset ? 'ยืนยันส่งรหัสผ่านชั่วคราว' : 'ยืนยันเพิกถอนเซสชัน', user.email,
         '<p class="full">' + (reset ? 'ระบบจะส่งรหัสผ่านชั่วคราวทางอีเมลและปิดเซสชันเดิมของบัญชีนี้'

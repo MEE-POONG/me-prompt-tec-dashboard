@@ -80,6 +80,13 @@ async function prepareCompanyLogo(input: ImageUpload) {
 
 export type ResourceImages = ReturnType<typeof resourceImages>
 
+export async function removeUnattachedImage(resource: ResourceImages, uploaded: ResourceImage, readAttached: () => Promise<unknown>) {
+  try {
+    // A lost transaction acknowledgement can still leave the new image attached.
+    if (resourceImage(await readAttached())?.id !== uploaded.id) await resource.remove(uploaded.id)
+  } catch { console.warn('ME_RESOURCE_CLEANUP_UNCONFIRMED', uploaded.id) }
+}
+
 export function resourceImages(settings: NodeJS.ProcessEnv, send: typeof fetch = fetch) {
   const key = settings.ME_RESOURCE_API_KEY?.trim()
   const projectCode = settings.ME_RESOURCE_PROJECT_CODE?.trim().toUpperCase()

@@ -1,5 +1,5 @@
 import type { DMMF } from '@prisma/client/runtime/library'
-import type { CatalogField } from './ui/contracts.ts'
+import { partnerOrganizationFields, type CatalogField } from './ui/contracts.ts'
 
 const modelInfo: Record<string, [label: string, group: string, description: string, title: string, columns: string[]]> = {
   CompanyProfile: ['ข้อมูลบริษัท', 'เว็บไซต์', 'ชื่อ คำแนะนำ โลโก้ และช่องทางติดต่อ', 'name', ['name', 'headline', 'contactEmail']],
@@ -45,6 +45,9 @@ const labels: Record<string, string> = {
   reviewedAt: 'วันที่ตรวจ', category: 'หมวด', author: 'ผู้เขียน', prompt: 'พรอมต์', result: 'ผลลัพธ์', resultUrl: 'URL ผลลัพธ์',
   imageAlt: 'คำอธิบายภาพ', image: 'ข้อมูลภาพ', donation: 'ข้อมูลสนับสนุน (JSON)', reviewNote: 'บันทึกการพิจารณา',
   kind: 'ประเภทพันธมิตร',
+  registeredName: 'ชื่อจดทะเบียน',
+  registrationNumber: 'เลขทะเบียนนิติบุคคล / เลขประจำตัวผู้เสียภาษี',
+  contactName: 'ชื่อผู้ประสานงาน',
 }
 const privateFields = new Set(['passwordHash', 'tokenHash', 'personnelDetails', 'profilePhoto'])
 const managed = new Set([...privateFields, 'updatedAt', 'relationRevision', 'revision', 'sessionRevision', 'root', 'statusChangedAt', 'resourceImage', 'profilePhotoUpdatedAt',
@@ -89,11 +92,13 @@ export function createCatalog(models: readonly DMMF.Model[], source: string) {
         if (name === 'Person' && field.name === 'title') fieldLabel = 'ตำแหน่งบนเว็บไซต์'
         if (name === 'Person' && field.name === 'slug') fieldLabel = 'ที่อยู่หน้าโปรไฟล์'
         if (name === 'InternshipCohort' && field.isId) fieldLabel = 'รหัสอ้างอิงในระบบ'
+        if (name === 'Partner' && field.name === 'contactAddress') fieldLabel = 'ที่อยู่จดทะเบียน'
         return {
           name: field.name, label: fieldLabel,
           type: field.type, allowEmpty: field.name === 'reviewNote', required: field.isRequired && !field.hasDefaultValue, nullable: !field.isRequired,
           id: field.isId, generated: field.isId && field.hasDefaultValue, objectId: line?.includes('@db.ObjectId') ?? false,
           relation: links[field.name], choices, url: /Url$/.test(field.name), email: /email$/i.test(field.name),
+          maxLength: name === 'Partner' ? partnerOrganizationFields[field.name] : undefined,
           default: field.name === 'reviewNote' ? '' : field.hasDefaultValue && typeof field.default !== 'object' ? field.default : undefined,
         }
       })

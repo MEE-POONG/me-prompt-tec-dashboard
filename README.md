@@ -77,7 +77,11 @@ Copy-Item .env.auth.example .env.auth
 
 ตั้ง `ME_RESOURCE_PROJECT_CODE` และ `ME_RESOURCE_API_KEY` ของโปรเจกต์ใน `.env.auth` หรือ environment ฝั่งเซิร์ฟเวอร์ ใช้คีย์ที่มีสิทธิ์ `FILE_UPLOAD`, `FILE_DOWNLOAD` และ `FILE_DELETE` สำหรับเก็บกวาดรูปใหม่เมื่อบันทึกรายการล้มเหลว
 
+ถ้าได้รับ `IP_NOT_ALLOWED` ให้ตรวจ IP ขาออกของเซิร์ฟเวอร์หลังบ้านกับรายการ Allowed IP ของคีย์ใน ME Resource
+
 โลโก้บริษัทเผยแพร่ผ่าน Cloudflare Images โดย [ME Resource](https://resource.me-prompt-technology.com/) หลังบ้านจะปรับโลโก้ที่มีด้านใดด้านหนึ่งต่ำกว่า 1080 พิกเซลให้ผ่านขั้นต่ำ แล้วบันทึก URL สำหรับหน้าบริษัท รูปในโมเดลอื่นเก็บแบบ Private และอ่านผ่านสิทธิ์ของรายการ รองรับ PNG, JPG, WebP และ GIF สูงสุด 5 MB รูปเก่าที่อยู่ใน MongoDB ยังอ่านได้ การแทนรูปหรือถอดรูปจะอัปเดตการอ้างอิงของรายการ
+
+รูปโปรไฟล์จากฟอร์มบุคลากรรองรับ JPG, PNG และ WebP หลังบ้านจะแปลงเป็น WebP ก่อนอัปโหลดแบบ Private และเก็บรหัสไฟล์ในรายการบุคลากร โหมด `--demo` เก็บรูปบุคลากรใน MongoDB ชั่วคราว
 
 ### ใช้ Docker Compose
 

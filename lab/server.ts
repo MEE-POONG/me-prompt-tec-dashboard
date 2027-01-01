@@ -12,8 +12,8 @@ import { analytics, reportFile } from './reports.ts'
 import { albumRemovals, changeAlbum, prepareAlbumUploads } from './project-album.ts'
 import type { Database } from './database.ts'
 import type { Collection, DatabaseTransaction } from './database-types.ts'
-import { companyLogoUrl, isResourceFileId, rasterMime, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
-import { fileLimitLabel, managedProjectImageId, maxAlbumUploads, maxFileBase64Length, maxFileBytes, maxRecordCodeLength, profileAvatarPath, referencedProjectImages, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
+import { companyLogoUrl, isResourceFileId, rasterMime, removeUnattachedImage, resourceImage, resourceImageMime, resourceImages, type ResourceImage, type ResourceImages } from './resource-images.ts'
+import { fileLimitLabel, managedProjectImageId, maxAlbumUploads, maxFileBase64Length, maxFileBytes, maxRecordCodeLength, partnerOrganizationFields, profileAvatarPath, referencedProjectImages, type CatalogField, type RecordData, type Role } from './ui/contracts.ts'
 import { PersonnelValidationError } from './ui/personnel-contracts.ts'
 
 const assets: Record<string, [file: string, mime: string]> = {
@@ -70,6 +70,9 @@ function convert(field: CatalogField, value: unknown) {
   }
   if (typeof value !== 'string') return invalid('ต้องเป็นข้อความ')
   const text = value.trim()
+  if (field.maxLength !== undefined && text.length > field.maxLength) {
+    invalid('ยาวเกิน ' + field.maxLength + ' ตัวอักษร')
+  }
   if (field.name === 'recordCode') {
     if (text.length > maxRecordCodeLength) invalid('ยาวเกิน ' + maxRecordCodeLength + ' ตัวอักษร')
     if (/[\u0000-\u001f\u007f]/.test(text)) invalid('ต้องเป็นข้อความบรรทัดเดียว')
@@ -100,12 +103,21 @@ function readData(model: Model, body: unknown, create: boolean) {
   for (const [name, value] of Object.entries(body)) {
     const field = model.fields.find(field => field.name === name)
     if (!field || (field.id && (!create || field.generated))) throw new HttpError(422, 'ช่องนี้แก้ไขไม่ได้ ' + name)
-    data[name] = convert(field, value)
+    const converted = convert(field, value)
+    data[name] = model.name === 'Partner' && Object.hasOwn(partnerOrganizationFields, name) && converted === '' ? null : converted
   }
   if (create) for (const field of model.fields) {
     if (field.required && !field.generated && !Object.hasOwn(data, field.name)) throw new HttpError(422, 'กรุณากรอก ' + field.label)
   }
   return data
+}
+
+function verifyPartnerDetails(model: Model, data: RecordData, current?: RecordData) {
+  if (model.name !== 'Partner') return
+  const kind = Object.hasOwn(data, 'kind') ? data.kind : current?.kind
+  if (kind !== 'organization' && Object.keys(partnerOrganizationFields).some(field => data[field] != null)) {
+    throw new HttpError(422, 'เลือกประเภทนิติบุคคลก่อนกรอกข้อมูลนิติบุคคล')
+  }
 }
 
 function responseRow(model: Model, row: RecordData) {
@@ -310,6 +322,7 @@ export async function startApp(database: Database, {
           }
           if (create) {
             await checkCompany(db)
+            verifyPartnerDetails(model, data)
             await verifyLinks(model, data, db)
             if (model.name === 'AdminSession') data.tokenHash = 'fixture:' + randomUUID()
             if (model.name === 'PasswordChallenge') data.tokenHash = 'fixture:' + randomUUID()
@@ -344,6 +357,7 @@ export async function startApp(database: Database, {
             return null
           }
           if (!Object.keys(data).length && accountEmail === undefined && !editsAlbum) throw new HttpError(422, 'กรุณาระบุช่องที่ต้องการแก้ไข')
+          verifyPartnerDetails(model, data, current)
           if (!uploaded && field && Object.hasOwn(data, field.name)) {
             data.resourceImage = null
             const previousImage = resourceImage(current.resourceImage)
@@ -380,11 +394,9 @@ export async function startApp(database: Database, {
         })
       } catch (error) {
         if (uploaded && recordId) {
-          try {
-            // A lost transaction acknowledgement can still leave the new image attached.
-            const saved = await store(model.name).findUnique({ where: idWhere(model, recordId), select: { resourceImage: true } })
-            if (resourceImage(saved?.resourceImage)?.id !== uploaded.id) await resource.remove(uploaded.id)
-          } catch { console.warn('ME_RESOURCE_CLEANUP_UNCONFIRMED', uploaded.id) }
+          const where = idWhere(model, recordId)
+          await removeUnattachedImage(resource, uploaded, async () =>
+            (await store(model.name).findUnique({ where, select: { resourceImage: true } }))?.resourceImage)
         }
         throw error
       }
@@ -538,7 +550,7 @@ export async function startApp(database: Database, {
               accountEmail = await personnelAccount(input, managePersonnel)
             }
             const row = await serialize(() => savePersonnel({ db: client, people: db => store('Person', db),
-              actor: account?.email ?? role, id: id?.toLowerCase(), input, accountEmail }))
+              actor: account?.email ?? role, id: id?.toLowerCase(), input, accountEmail, resource: demo ? undefined : resource }))
             return send(method === 'POST' ? 201 : 200, row)
           }
           throw new HttpError(405, 'วิธีเรียกใช้ข้อมูลบุคลากรไม่รองรับ')
@@ -547,10 +559,11 @@ export async function startApp(database: Database, {
       if (fileKey) {
         if (method !== 'GET') throw new HttpError(405, 'วิธีเรียกใช้ไม่รองรับ')
         if (model.name === 'Person' && fileKey === 'profilePhoto' && id) {
-          const person = await store('Person').findUnique({ where: idWhere(model, id), select: { profilePhoto: true } })
-          const image = person?.profilePhoto
+          const person = await store('Person').findUnique({ where: idWhere(model, id), select: { profilePhoto: true, resourceImage: true } })
+          const uploaded = resourceImage(person?.resourceImage)
+          const image = uploaded ? await resource.read(uploaded) : person?.profilePhoto
           if (!(image instanceof Uint8Array)) throw new HttpError(404, 'ไม่พบรูปโปรไฟล์')
-          res.writeHead(200, { 'Content-Type': 'image/webp', 'Content-Length': image.byteLength })
+          res.writeHead(200, { 'Content-Type': uploaded?.mimeType ?? 'image/webp', 'Content-Length': image.byteLength })
           return res.end(image)
         }
         if (!id || !model.fields.some(field => field.name === fileKey && field.type === 'Bytes')) throw new HttpError(404, 'ไม่พบรูปภาพ')

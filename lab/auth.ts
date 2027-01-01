@@ -58,6 +58,7 @@ export type AuthOptions = {
   mail?: MailProvider | null
 }
 export type AuthenticatedAccount = BackofficeAccount & { personnel: PersonnelAccess }
+type AccountAccessBasis = Pick<BackofficeAccount, 'email' | 'status' | 'role' | 'revision'>
 type AuthRequest = {
   req: IncomingMessage
   res: ServerResponse
@@ -139,14 +140,29 @@ export async function createAccountAuth(client: DatabaseClient, options: AuthOpt
     }
   }
 
-  function hasAccess(account: BackofficeAccount | null): account is BackofficeAccount {
+  function hasAccess<T extends AccountAccessBasis>(account: T | null): account is T {
     return account?.status === 'approved' &&
       (account.email === owner ? account.role === 'admin' : ['viewer', 'editor'].includes(account.role))
   }
-  async function active(account: BackofficeAccount | null): Promise<AuthenticatedAccount | null> {
+  const personnelFor = (email: string) => email === owner ? Promise.resolve(unlinkedPersonnel) : resolvePersonnel(email)
+  async function active<T extends AccountAccessBasis>(account: T | null): Promise<(T & { personnel: PersonnelAccess }) | null> {
     if (!hasAccess(account)) return null
-    const personnel = account.email === owner ? unlinkedPersonnel : await resolvePersonnel(account.email)
+    const personnel = await personnelFor(account.email)
     return personnel.blocked ? null : { ...account, personnel }
+  }
+  async function activeSessions(account: AccountAccessBasis) {
+    const eligible = await active(account)
+    if (!eligible) return { count: 0, nextExpiry: null }
+    const stamp = eligible.personnel.stamp
+    const where = {
+      email: eligible.email, accountRevision: eligible.revision, expiresAt: { gt: new Date() },
+      ...(stamp === null ? { OR: [{ personnelStamp: null }, { personnelStamp: { isSet: false } }] } : { personnelStamp: stamp }),
+    }
+    const [count, earliest] = await Promise.all([
+      sessions.count({ where }),
+      sessions.findFirst({ where, orderBy: { expiresAt: 'asc' }, select: { expiresAt: true } }),
+    ])
+    return { count, nextExpiry: earliest?.expiresAt.toISOString() ?? null }
   }
   async function current(req: IncomingMessage) {
     const raw = cookie(req, sessionCookie)
@@ -489,7 +505,7 @@ export async function createAccountAuth(client: DatabaseClient, options: AuthOpt
     return false
   }
   return {
-    current, handle, owner, mailAllowed: (email: string) => !!mail?.canSend(email),
+    current, handle, owner, personnelFor, activeSessions, mailAllowed: (email: string) => !!mail?.canSend(email),
     recoveryAllowed: (email: string) => !!mail?.sendRecovery && mail.canSend(email),
     resetPassword: (email: string, origin: string) => {
       throttle('reset:' + email, 5)

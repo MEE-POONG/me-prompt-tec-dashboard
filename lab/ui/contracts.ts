@@ -2,6 +2,14 @@ export const maxFileBytes = 5 * 1024 * 1024
 export const maxFileBase64Length = Math.ceil(maxFileBytes / 3) * 4
 export const fileLimitLabel = maxFileBytes / (1024 * 1024) + ' MB'
 export const maxRecordCodeLength = 120
+export const partnerOrganizationFields: Readonly<Record<string, number>> = {
+  registeredName: 200,
+  registrationNumber: 64,
+  contactName: 160,
+  contactEmail: 254,
+  contactPhone: 80,
+  contactAddress: 1200,
+}
 export const maxAlbumUploads = 4
 export const maxProjectBlocks = 32
 export const managedProjectImagePrefix = '/api/public/project-images/'
@@ -70,6 +78,7 @@ export type CatalogField = {
   choices?: string[]
   url: boolean
   email: boolean
+  maxLength?: number
   default?: unknown
 }
 

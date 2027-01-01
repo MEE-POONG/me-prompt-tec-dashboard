@@ -50,7 +50,7 @@ export function installPersonnelPositionHint(form: HTMLFormElement) {
   return update
 }
 
-export function editDepartment(ui: ManagementDialog, saved: (id: string) => Promise<void>, department?: Department) {
+function editDepartment(ui: ManagementDialog, saved: (id: string) => Promise<void>, department?: Department) {
   formDialog(ui, department ? 'แก้ไขแผนก' : 'เพิ่มแผนก', '', '<label class="full">ชื่อแผนก <input name="name" maxlength="80" required placeholder="เช่น ทีมพัฒนาเว็บไซต์" value="' +
     html(department?.name) + '"></label>', 'บันทึกแผนก', async data => {
     const result = await ui.api<{ id: string }>('/api/manage/departments', department ? 'PATCH' : 'POST', { ...department, name: data.get('name') })
@@ -59,7 +59,7 @@ export function editDepartment(ui: ManagementDialog, saved: (id: string) => Prom
   })
 }
 
-export function editPosition(ui: ManagementDialog, { departments, resources }: Organization, current: string, saved: (id: string) => Promise<void>, position?: Position) {
+function editPosition(ui: ManagementDialog, { departments, resources }: Organization, current: string, saved: (id: string) => Promise<void>, position?: Position) {
   const form = formDialog(ui, position ? 'แก้ไขตำแหน่งและสิทธิ์' : 'เพิ่มตำแหน่ง', '',
     '<label>ชื่อตำแหน่ง <input name="name" required maxlength="80" placeholder="เช่น นักออกแบบผลิตภัณฑ์" value="' + html(position?.name) + '"></label>' +
     '<label>แผนก <select name="departmentId" required>' + departments.map(dept => '<option value="' + html(dept.id) +
@@ -219,10 +219,12 @@ function loadError(outlet: HTMLElement, cause: unknown, retry: () => void) {
 }
 
 export async function renderOrganization(main: HTMLElement, ui: ManagementDialog) {
-  main.innerHTML = title('แผนก ตำแหน่ง และสิทธิ์', 'กำหนดเมนูที่บัญชีในแต่ละตำแหน่งเปิดดูหรือจัดการได้',
-    actionButton('add', 'เพิ่มแผนก', { className: 'primary', attributes: 'data-add-department disabled' })) +
-    '<section class="panel organization-panel" aria-label="แผนกและตำแหน่ง"></section>'
-  const outlet = element('.organization-panel', main)
+  main.innerHTML = title('แผนก ตำแหน่ง และสิทธิ์', 'จัดการแผนกและตำแหน่ง พร้อมกำหนดสิทธิ์เข้าถึงของแต่ละตำแหน่ง') +
+    '<div class="organization-layout"><section class="panel" aria-labelledby="department-heading"><div class="panel-head"><h2 id="department-heading">แผนก</h2>' +
+    actionButton('add', 'เพิ่มแผนก', { className: 'primary', attributes: 'data-add-department disabled' }) +
+    '</div><div data-departments></div></section><section class="panel organization-panel" aria-label="ตำแหน่งในแผนก"></section></div>'
+  const departmentList = element('[data-departments]', main)
+  const positionList = element('.organization-panel', main)
   const addDepartment = element<HTMLButtonElement>('[data-add-department]', main)
   let directory: Organization | undefined
   let selected = ''
@@ -239,54 +241,76 @@ export async function renderOrganization(main: HTMLElement, ui: ManagementDialog
   }
 
   function draw() {
-    if (!directory) return
-    const { departments, positions } = directory
+    const current = directory
+    if (!current) return
+    const { departments, positions } = current
     const department = departments.find(row => row.id === selected) ?? departments[0]
     if (!department) {
-      outlet.innerHTML = '<div class="message"><strong>ยังไม่มีแผนก</strong><p>เพิ่มแผนกเพื่อเริ่มสร้างตำแหน่งและกำหนดสิทธิ์</p></div>'
+      departmentList.innerHTML = '<div class="message">ยังไม่มีแผนก</div>'
+      positionList.innerHTML = '<div class="panel-head"><h2>ตำแหน่ง</h2></div><div class="message">เพิ่มแผนกเพื่อเริ่มสร้างตำแหน่ง</div>'
       return
     }
     selected = department.id
-    const rows = positions.filter(row => row.departmentId === selected)
-    outlet.innerHTML = '<div class="filters organization-filters"><label>แผนก <select data-department>' + departments.map(row =>
-      '<option value="' + html(row.id) + '"' + (row.id === selected ? ' selected' : '') + '>' + html(row.name) + '</option>').join('') + '</select></label>' +
-      actionButton('edit', 'แก้ไขแผนก', { attributes: 'data-edit-department' }) +
-      actionButton('trash', 'ลบแผนก', { attributes: 'data-remove-department' }) + '</div>' +
-      '<div class="panel-head"><h2>ตำแหน่งในแผนก</h2>' + actionButton('add', 'เพิ่มตำแหน่ง', { className: 'primary', attributes: 'data-add-position' }) + '</div>' +
+    const byDepartment = Map.groupBy(positions, row => row.departmentId)
+    departmentList.innerHTML = '<div class="table-wrap"><table class="organization-table"><thead><tr><th scope="col">ชื่อแผนก</th><th scope="col">ตำแหน่ง</th>' +
+      '<th scope="col">จัดการ</th></tr></thead><tbody>' + departments.map((row, index) =>
+        '<tr><th scope="row"><button type="button" class="organization-select" data-department="' + index + '" aria-pressed="' +
+        (row.id === selected) + '">' + html(row.name) + '</button></th><td>' + (byDepartment.get(row.id)?.length ?? 0) +
+        '</td><td><div class="row-actions">' + actionButton('edit', 'แก้ไขแผนก', { iconOnly: true, attributes: 'data-edit-department="' + index + '"' }) +
+        actionButton('trash', 'ลบแผนก', { iconOnly: true, className: 'remove-action', attributes: 'data-remove-department="' + index + '"' }) +
+        '</div></td></tr>').join('') + '</tbody></table></div>'
+    for (const button of departmentList.querySelectorAll<HTMLButtonElement>('[data-department]')) button.onclick = () => {
+      const index = Number(button.dataset.department)
+      selected = departments[index].id
+      draw()
+      element('[data-department="' + index + '"]', departmentList).focus()
+    }
+    for (const button of departmentList.querySelectorAll<HTMLButtonElement>('[data-edit-department]')) {
+      button.onclick = () => editDepartment(ui, selectSaved, departments[Number(button.dataset.editDepartment)])
+    }
+    for (const button of departmentList.querySelectorAll<HTMLButtonElement>('[data-remove-department]')) {
+      button.onclick = () => remove('departments', departments[Number(button.dataset.removeDepartment)])
+    }
+
+    const rows = byDepartment.get(selected) ?? []
+    positionList.innerHTML = '<div class="panel-head"><div><h2>ตำแหน่งในแผนก</h2><p>' + html(department.name) + '</p></div>' +
+      actionButton('add', 'เพิ่มตำแหน่ง', { className: 'primary', attributes: 'data-add-position' }) + '</div>' +
       (rows.length ? '<div class="table-wrap"><table><thead><tr><th scope="col">ตำแหน่ง</th><th scope="col">สิทธิ์</th><th scope="col">จัดการ</th></tr></thead><tbody>' +
         rows.map((row, index) => '<tr><th scope="row">' + html(row.name) + '</th><td>' + (row.grants.length ? row.grants.length + ' เมนู' : 'ยังไม่ได้ให้สิทธิ์') +
-          '</td><td><div class="row-actions">' + actionButton('edit', 'แก้ไขตำแหน่งและสิทธิ์', { attributes: 'data-edit-position="' + index + '"' }) +
-          actionButton('trash', 'ลบตำแหน่ง', { iconOnly: true, attributes: 'data-remove-position="' + index + '"' }) + '</div></td></tr>').join('') +
+          '</td><td><div class="row-actions">' + actionButton('edit', 'แก้ไขตำแหน่งและสิทธิ์', { iconOnly: true, attributes: 'data-edit-position="' + index + '"' }) +
+          actionButton('trash', 'ลบตำแหน่ง', { iconOnly: true, className: 'remove-action', attributes: 'data-remove-position="' + index + '"' }) + '</div></td></tr>').join('') +
         '</tbody></table></div>' : '<div class="message">ยังไม่มีตำแหน่งในแผนกนี้</div>')
-    const select = element<HTMLSelectElement>('[data-department]', outlet)
-    select.onchange = () => {
-      selected = select.value
-      draw()
-      element('[data-department]', outlet).focus()
-    }
-    const editJob = (position?: Position) => editPosition(ui, directory!, position?.departmentId ?? department.id, selectSaved, position)
-    element<HTMLButtonElement>('[data-edit-department]', outlet).onclick = () => editDepartment(ui, selectSaved, department)
-    element<HTMLButtonElement>('[data-remove-department]', outlet).onclick = () => remove('departments', department)
-    element<HTMLButtonElement>('[data-add-position]', outlet).onclick = () => editJob()
-    for (const button of outlet.querySelectorAll<HTMLButtonElement>('[data-edit-position]')) button.onclick = () => editJob(rows[Number(button.dataset.editPosition)])
-    for (const button of outlet.querySelectorAll<HTMLButtonElement>('[data-remove-position]')) button.onclick = () => remove('positions', rows[Number(button.dataset.removePosition)])
+    const editJob = (position?: Position) => editPosition(ui, current, position?.departmentId ?? department.id, selectSaved, position)
+    element<HTMLButtonElement>('[data-add-position]', positionList).onclick = () => editJob()
+    for (const button of positionList.querySelectorAll<HTMLButtonElement>('[data-edit-position]')) button.onclick = () => editJob(rows[Number(button.dataset.editPosition)])
+    for (const button of positionList.querySelectorAll<HTMLButtonElement>('[data-remove-position]')) button.onclick = () => remove('positions', rows[Number(button.dataset.removePosition)])
   }
 
   async function load() {
-    outlet.setAttribute('aria-busy', 'true')
-    if (!directory) outlet.innerHTML = '<p class="sr-only" role="status">กำลังโหลดแผนกและตำแหน่ง</p>' +
-      '<div class="personnel-skeleton" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>'
+    departmentList.setAttribute('aria-busy', 'true')
+    positionList.setAttribute('aria-busy', 'true')
+    if (!directory) {
+      const skeleton = '<div class="personnel-skeleton" aria-hidden="true">' + '<span class="skeleton"></span>'.repeat(3) + '</div>'
+      departmentList.innerHTML = '<p class="sr-only" role="status">กำลังโหลดแผนกและตำแหน่ง</p>' + skeleton
+      positionList.innerHTML = '<div class="panel-head"><h2>ตำแหน่ง</h2></div>' + skeleton
+    }
     try {
       directory = await ui.api<Organization>(organizationPath)
-      if (!outlet.isConnected) return
+      if (!departmentList.isConnected) return
       addDepartment.disabled = false
       draw()
     } catch (cause) {
-      if (outlet.isConnected) {
+      if (departmentList.isConnected) {
         if (directory) ui.notify(messageOf(cause))
-        else loadError(outlet, cause, load)
+        else {
+          positionList.innerHTML = '<div class="panel-head"><h2>ตำแหน่ง</h2></div>'
+          loadError(departmentList, cause, load)
+        }
       }
-    } finally { outlet.setAttribute('aria-busy', 'false') }
+    } finally {
+      departmentList.setAttribute('aria-busy', 'false')
+      positionList.setAttribute('aria-busy', 'false')
+    }
   }
 
   addDepartment.onclick = () => editDepartment(ui, selectSaved)
